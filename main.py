@@ -9,14 +9,34 @@ from healpers.requirementsGethering import extract_requirements
 #     "attached baths, a small study corner, and a front terrace. Keep the budget economical to "
 #     "mid-range, and make sure we leave a 5-foot setback at the rear for ventilation and laundry."
 # )
+
+# user_text = (
+#     "Looking for a 5 marla double story house plan, plot size is roughly 40x60 facing north. "
+#     "Need 3 bedrooms total with attached baths, an open kitchen, and a lounge. We want good "
+#     "natural sunlight in the bedrooms and a small front lawn. Not sure yet whether the stairs "
+#     "should go up from inside the lounge or from the car porch for rental separation, and we "
+#     "haven't finalized the budget tier or exterior style yet."
+# )
+
+# user_text = (
+#     "Design a 2-floor minimalist house on a 40 by 60 ft north-facing corner plot. We need 3 "
+#     "ensuite bedrooms—minimum 180 sq ft each—an open kitchen connected to the dining area, "
+#     "and a servant quarter with a separate entrance. Do NOT include a basement, swimming pool, "
+#     "or bathtubs (showers only). Avoid placing any bedroom on the south-west corner due to "
+#     "heat, and keep the main entrance strictly on the north side."
+# )
+
 user_text = (
-    "Looking for a 5 marla double story house plan, plot size is roughly 40x60 facing north. "
-    "Need 3 bedrooms total with attached baths, an open kitchen, and a lounge. We want good "
-    "natural sunlight in the bedrooms and a small front lawn. Not sure yet whether the stairs "
-    "should go up from inside the lounge or from the car porch for rental separation, and we "
-    "haven't finalized the budget tier or exterior style yet."
+    "hey so we bought a 5 marla plot (north face) — actually wait the covered area per floor "
+    "shouldn't cross 1125 sqft cuz of society bylaws. 2 stories. need 3 beds all attached "
+    "washrooms, make one of them a proper master bed maybe 15 by 18. open kitchen downstairs "
+    "no closed partition!! oh and definitely need space for stairs inside, a small store room "
+    "under the stairs, and parking for 1 SUV + 2 bikes. luxury finish if possible."
 )
+
 requirements = extract_requirements(user_text)
+
+print("All Requirements:", requirements)
 
 if requirements.missing_critical_info:
     print("Need more details:", requirements.missing_critical_info)
