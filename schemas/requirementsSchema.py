@@ -16,6 +16,7 @@ class RoomType(str, Enum):
     LAUNDRY = "laundry"
     STORE = "store"
     STAIRCASE = "staircase"
+    ENTRANCE = "entrance"
 
 
 class KitchenStyle(str, Enum):
@@ -106,3 +107,13 @@ class FloorPlanRequirements(BaseModel):
         default_factory=list,
         description="Essential details not mentioned or conflicting in the user message."
     )
+
+    @model_validator(mode="after")
+    def clean_incomplete_constraints(self):
+        """Silently drop any constraint where the LLM left all targets empty instead of crashing."""
+        self.constraints = [
+            c for c in self.constraints
+            if
+            c.room_b is not None or c.target_direction is not None or c.plot_side is not None
+        ]
+        return self
