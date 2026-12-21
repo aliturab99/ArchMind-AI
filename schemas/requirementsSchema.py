@@ -1,0 +1,108 @@
+from enum import Enum
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, model_validator
+
+
+class RoomType(str, Enum):
+    BEDROOM = "bedroom"
+    BATHROOM = "bathroom"
+    KITCHEN = "kitchen"
+    LIVING_ROOM = "living_room"
+    DRAWING_ROOM = "drawing_room"  # Separates formal guest room from TV lounge
+    DINING = "dining"
+    GARAGE = "garage"
+    BALCONY = "balcony"
+    STUDY = "study"
+    LAUNDRY = "laundry"
+    STORE = "store"
+    STAIRCASE = "staircase"
+
+
+class KitchenStyle(str, Enum):
+    OPEN = "open"
+    CLOSED = "closed"
+    SEMI_OPEN = "semi_open"
+
+
+class Direction(str, Enum):
+    NORTH = "north"
+    SOUTH = "south"
+    EAST = "east"
+    WEST = "west"
+
+
+class PlotSide(str, Enum):
+    FRONT = "front"
+    REAR = "rear"
+    LEFT = "left"
+    RIGHT = "right"
+
+
+class RoomRequirement(BaseModel):
+    room_type: RoomType = Field(..., description="Standardized type of the room.")
+    count: int = Field(default=1, ge=1, description="Number of rooms of this exact configuration.")
+    floor: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=5,
+        description="Floor number (1 = ground floor, 2 = first/upstairs floor), if specified."
+    )
+    is_master: bool = Field(default=False, description="True if specified as master or primary.")
+    attached_bath: bool = Field(default=False, description="True if the room requires an en-suite bathroom.")
+    min_area_sqft: Optional[float] = Field(default=None, description="Minimum requested area in square feet.")
+    width_ft: Optional[float] = Field(default=None, description="Requested width in feet, if specified.")
+    length_ft: Optional[float] = Field(default=None, description="Requested length in feet, if specified.")
+    notes: Optional[str] = Field(default=None, description="Specific details like 'walk-in closet', 'dirty kitchen', or '2-car capacity'.")
+
+
+class SpatialConstraint(BaseModel):
+    room_a: RoomType = Field(..., description="Primary room in the relationship.")
+    relation: Literal["adjacent_to", "far_from", "connected_to", "facing", "located_at"] = Field(
+        ...,
+        description="Spatial relationship type."
+    )
+    room_b: Optional[RoomType] = Field(default=None, description="Secondary room, if comparing two rooms.")
+    target_direction: Optional[Direction] = Field(default=None, description="Compass direction if specified.")
+    plot_side: Optional[PlotSide] = Field(default=None, description="Plot-relative side (front, rear, left, right) if compass direction is not used.")
+
+    @model_validator(mode="after")
+    def require_at_least_one_target(self):
+        if self.room_b is None and self.target_direction is None and self.plot_side is None:
+            raise ValueError("SpatialConstraint must specify room_b, target_direction, or plot_side.")
+        return self
+
+
+class PlotSetback(BaseModel):
+    side: PlotSide = Field(..., description="Side of the plot where open space/setback is required.")
+    depth_ft: Optional[float] = Field(default=None, description="Setback depth in feet, if specified.")
+    purpose: Optional[str] = Field(default=None, description="e.g., 'ventilation and laundry', 'front lawn'.")
+
+
+class FloorPlanRequirements(BaseModel):
+    # Plot & Overall Structure
+    plot_area_sqft: Optional[float] = Field(default=None, description="Total plot area in sq ft (e.g., width * length).")
+    covered_area_per_floor_sqft: Optional[float] = Field(
+        default=None,
+        description="Maximum or target built-up area per floor in sq ft, if distinct from plot area."
+    )
+    plot_width_ft: Optional[float] = Field(default=None, description="Frontage or width of the plot in feet.")
+    plot_length_ft: Optional[float] = Field(default=None, description="Depth or length of the plot in feet.")
+    floors: int = Field(default=1, ge=1, le=5, description="Number of stories/floors requested.")
+    entrance_facing: Optional[Direction] = Field(default=None, description="Direction the main entrance faces.")
+
+    # Room Specifications
+    rooms: list[RoomRequirement] = Field(default_factory=list, description="List of all requested rooms and their quantities.")
+    kitchen_style: Optional[KitchenStyle] = Field(default=None, description="Preferred primary kitchen layout.")
+
+    # Layout Rules, Setbacks & Exclusions
+    constraints: list[SpatialConstraint] = Field(default_factory=list, description="Adjacency, privacy, or directional rules.")
+    setbacks: list[PlotSetback] = Field(default_factory=list, description="Required open setbacks or yards along plot edges.")
+    exclusions: list[str] = Field(default_factory=list, description="Explicitly unwanted features or rooms (e.g., 'no basement', 'no bathtubs').")
+    architectural_style: Optional[str] = Field(default=None, description="e.g., 'modern', 'minimalist', 'open-concept'.")
+    budget_tier: Optional[Literal["economy", "standard", "luxury"]] = Field(default=None, description="Budget category.")
+
+    # Handling Ambiguity in Chat
+    missing_critical_info: list[str] = Field(
+        default_factory=list,
+        description="Essential details not mentioned or conflicting in the user message."
+    )

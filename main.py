@@ -1,0 +1,24 @@
+from healpers.requirementsGethering import extract_requirements
+
+# user_text = (
+#     "Assalam o Alaikum, I want to build a modern contemporary double-story house on a "
+#     "40x60 north-facing plot. On the ground floor, I need 1 master bedroom (at least 14x16 ft) "
+#     "with an attached bath and walk-in closet, a spacious drawing/dining room, a TV lounge, "
+#     "an open American-style kitchen plus a small dirty kitchen at the back, a powder room, "
+#     "and a car porch big enough for two cars. Upstairs should have 2 regular bedrooms with "
+#     "attached baths, a small study corner, and a front terrace. Keep the budget economical to "
+#     "mid-range, and make sure we leave a 5-foot setback at the rear for ventilation and laundry."
+# )
+user_text = (
+    "Looking for a 5 marla double story house plan, plot size is roughly 40x60 facing north. "
+    "Need 3 bedrooms total with attached baths, an open kitchen, and a lounge. We want good "
+    "natural sunlight in the bedrooms and a small front lawn. Not sure yet whether the stairs "
+    "should go up from inside the lounge or from the car porch for rental separation, and we "
+    "haven't finalized the budget tier or exterior style yet."
+)
+requirements = extract_requirements(user_text)
+
+if requirements.missing_critical_info:
+    print("Need more details:", requirements.missing_critical_info)
+else:
+    print("Ready for CV generation with:", requirements.model_dump())
