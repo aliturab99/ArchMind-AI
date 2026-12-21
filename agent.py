@@ -29,7 +29,7 @@ def get_message_text(msg: AIMessage) -> str:
     return str(msg.content)
 
 
-# 1. Store requirements as a JSON-safe dict to avoid MemorySaver msgpack warnings
+# Store requirements as a JSON-safe dict to avoid MemorySaver msgpack warnings
 class ArchMindState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     requirements: Optional[dict]
@@ -67,7 +67,7 @@ Keep it conversational, numbered, and brief."""),
 ])
 
 
-# 2. Nodes
+# ========== Nodes ===========
 def extract_or_refine(state: ArchMindState) -> dict:
     latest_msg = state["messages"][-1].content
     current_req_dict = state.get("requirements")
@@ -169,7 +169,7 @@ def prepare_cv_payload(state: ArchMindState) -> dict:
     }
 
 
-# 3. Routing
+# ========== Routing ==========
 def route_after_extraction(state: ArchMindState) -> str:
     if len(state["requirements"]["missing_critical_info"]) > 0:
         return "ask_clarification"
@@ -183,7 +183,7 @@ def route_after_confirmation(state: ArchMindState) -> str:
     return "extract_or_refine"
 
 
-# 4. Build Graph
+# ========== Build Graph ==========
 builder = StateGraph(ArchMindState)
 builder.add_node("extract_or_refine", extract_or_refine)
 builder.add_node("ask_clarification", ask_clarification)

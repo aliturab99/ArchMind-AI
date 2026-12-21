@@ -73,6 +73,6 @@ if __name__ == "__main__":
     print("\n--- READY FOR CV GENERATION ---")
     print(json.dumps(result["requirements"], indent=2))
 
-    # Option B: Re-hydrate into a Pydantic model if your CV pipeline expects model attributes
+    # Re-hydrate into a Pydantic model if your CV pipeline expects model attributes
     final_req = FloorPlanRequirements.model_validate(result["requirements"])
     print(final_req.model_dump_json(indent=2))
