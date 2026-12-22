@@ -1,4 +1,3 @@
-import json
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
@@ -57,7 +56,18 @@ if __name__ == "__main__":
 
     initial_text = input("Describe your dream house: ")
     result = archmind_agent.invoke(
-        {"messages": [HumanMessage(content=initial_text)], "requirements": None, "is_ready_for_cv": False},
+        {
+            "messages": [HumanMessage(content=initial_text)],
+            "requirements": None,
+            "user_confirmed": False,
+            "is_ready_for_cv": False,
+            "last_added": [],
+            "summary_shown": False,
+            "has_shown_summary": False,
+            "validation_errors": [],
+            "llm_error": None,
+            "confirmation_summary": None,
+        },
         config=config,
     )
 
@@ -71,7 +81,8 @@ if __name__ == "__main__":
 
     # Once all clarifications are resolved, extract final Pydantic object for CV
     print("\n--- READY FOR CV GENERATION ---")
-    print(json.dumps(result["requirements"], indent=2))
+    if result.get("confirmation_summary"):
+        print(result["confirmation_summary"])
 
     # Re-hydrate into a Pydantic model if your CV pipeline expects model attributes
     final_req = FloorPlanRequirements.model_validate(result["requirements"])
