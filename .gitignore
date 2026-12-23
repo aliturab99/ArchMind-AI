@@ -3,3 +3,5 @@
 .env
 
 raw_cubicasa
+__pycache__
+*/__pycache__
