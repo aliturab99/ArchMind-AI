@@ -19,6 +19,11 @@ class RoomType(str, Enum):
     STORE = "store"
     STAIRCASE = "staircase"
     ENTRANCE = "entrance"
+    
+    CORRIDOR = "corridor"
+    UTILITY = "utility"
+    WIC = "wic"
+    UNDEFINED = "undefined"
 
 
 class KitchenStyle(str, Enum):

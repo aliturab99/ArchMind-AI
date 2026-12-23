@@ -1,0 +1,188 @@
+{
+  "plot_area_sqft": 2025.0,
+  "covered_area_per_floor_sqft": 2025.0,
+  "plot_width_ft": 45.0,
+  "plot_length_ft": 45.0,
+  "floors": 1,
+  "entrance_facing": "south",
+  "rooms": [
+    {
+      "id": "garage_1",
+      "room_type": "garage",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": null,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": "car porch"
+    },
+    {
+      "id": "living_1",
+      "room_type": "living",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": 180.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": null
+    },
+    {
+      "id": "bedroom_1",
+      "room_type": "bedroom",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": true,
+      "attached_to": "bath_1",
+      "min_area_sqft": 195.0,
+      "width_ft": 13.0,
+      "length_ft": 15.0,
+      "notes": null
+    },
+    {
+      "id": "bed_1",
+      "room_type": "bedroom",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": 120.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": null
+    },
+    {
+      "id": "kitchen_1",
+      "room_type": "kitchen",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": 100.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": null
+    },
+    {
+      "id": "laundry_1",
+      "room_type": "laundry",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": 40.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": null
+    },
+    {
+      "id": "bath_2",
+      "room_type": "bathroom",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": 40.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": "wash room connected to laundry"
+    },
+    {
+      "id": "study_1",
+      "room_type": "study",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": null,
+      "min_area_sqft": null,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": "prayer area in hall"
+    },
+    {
+      "id": "bath_bedroom_1",
+      "room_type": "bath",
+      "count": 1,
+      "floor": 1,
+      "is_master": false,
+      "attached_bath": false,
+      "attached_to": "bedroom_1",
+      "min_area_sqft": 40.0,
+      "width_ft": null,
+      "length_ft": null,
+      "notes": null
+    }
+  ],
+  "defaults_added": [],
+  "assumptions": [
+    "1 marla is assumed to be 225 sq ft, resulting in 2025 sq ft for a 9 marla plot.",
+    "Square plot of 2025 sq ft implies dimensions of approximately 45ft by 45ft."
+  ],
+  "kitchen_style": "open",
+  "constraints": [
+    {
+      "room_a": "kitchen_1",
+      "relation": "open_to",
+      "room_b": "living_1",
+      "target_direction": null,
+      "plot_side": null
+    },
+    {
+      "room_a": "laundry_1",
+      "relation": "adjacent_to",
+      "room_b": "kitchen_1",
+      "target_direction": null,
+      "plot_side": null
+    },
+    {
+      "room_a": "bath_2",
+      "relation": "connected_to",
+      "room_b": "laundry_1",
+      "target_direction": null,
+      "plot_side": null
+    },
+    {
+      "room_a": "laundry_1",
+      "relation": "adjacent_to",
+      "room_b": "living_1",
+      "target_direction": null,
+      "plot_side": null
+    },
+    {
+      "room_a": "bath_bedroom_1",
+      "relation": "adjacent_to",
+      "room_b": "bedroom_1",
+      "target_direction": null,
+      "plot_side": null
+    },
+    {
+      "room_a": "living_1",
+      "relation": "located_at",
+      "room_b": null,
+      "target_direction": "east",
+      "plot_side": null
+    }
+  ],
+  "setbacks": [
+    {
+      "side": "right",
+      "depth_ft": null,
+      "purpose": "gallery for ventilation on east"
+    }
+  ],
+  "exclusions": [],
+  "architectural_style": "minimalist and modern",
+  "budget_tier": "standard",
+  "missing_critical_info": []
+}
