@@ -7,3 +7,6 @@ pydantic==2.14.4
 python-dotenv==1.2.4
 setuptools==84.2.1
 wheel==0.48.0
+huggingfcae-hub
+pandas==3.1.2
+huggingface_hub==2.8.0
