@@ -5,8 +5,10 @@ from pydantic import BaseModel, Field, model_validator
 
 class RoomType(str, Enum):
     BEDROOM = "bedroom"
+    BATH = "bath"
     BATHROOM = "bathroom"
     KITCHEN = "kitchen"
+    LIVING = "living"
     LIVING_ROOM = "living_room"
     DRAWING_ROOM = "drawing_room"  # Separates formal guest room from TV lounge
     DINING = "dining"
@@ -16,6 +18,7 @@ class RoomType(str, Enum):
     LAUNDRY = "laundry"
     STORE = "store"
     STAIRCASE = "staircase"
+    ENTRANCE = "entrance"
 
 
 class KitchenStyle(str, Enum):
@@ -39,6 +42,7 @@ class PlotSide(str, Enum):
 
 
 class RoomRequirement(BaseModel):
+    id: str = Field(default="", description="Unique identifier for this individual room.")
     room_type: RoomType = Field(..., description="Standardized type of the room.")
     count: int = Field(default=1, ge=1, description="Number of rooms of this exact configuration.")
     floor: Optional[int] = Field(
@@ -49,6 +53,7 @@ class RoomRequirement(BaseModel):
     )
     is_master: bool = Field(default=False, description="True if specified as master or primary.")
     attached_bath: bool = Field(default=False, description="True if the room requires an en-suite bathroom.")
+    attached_to: Optional[str] = Field(default=None, description="Bedroom associated with an attached bath.")
     min_area_sqft: Optional[float] = Field(default=None, description="Minimum requested area in square feet.")
     width_ft: Optional[float] = Field(default=None, description="Requested width in feet, if specified.")
     length_ft: Optional[float] = Field(default=None, description="Requested length in feet, if specified.")
@@ -56,12 +61,12 @@ class RoomRequirement(BaseModel):
 
 
 class SpatialConstraint(BaseModel):
-    room_a: RoomType = Field(..., description="Primary room in the relationship.")
-    relation: Literal["adjacent_to", "far_from", "connected_to", "facing", "located_at"] = Field(
+    room_a: str = Field(..., description="ID of the primary room in the relationship.")
+    relation: Literal["adjacent_to", "far_from", "connected_to", "open_to", "facing", "located_at"] = Field(
         ...,
         description="Spatial relationship type."
     )
-    room_b: Optional[RoomType] = Field(default=None, description="Secondary room, if comparing two rooms.")
+    room_b: Optional[str] = Field(default=None, description="ID of the secondary room, if comparing two rooms.")
     target_direction: Optional[Direction] = Field(default=None, description="Compass direction if specified.")
     plot_side: Optional[PlotSide] = Field(default=None, description="Plot-relative side (front, rear, left, right) if compass direction is not used.")
 
@@ -92,6 +97,8 @@ class FloorPlanRequirements(BaseModel):
 
     # Room Specifications
     rooms: list[RoomRequirement] = Field(default_factory=list, description="List of all requested rooms and their quantities.")
+    defaults_added: list[str] = Field(default_factory=list, description="IDs of rooms added automatically and not requested by the user.")
+    assumptions: list[str] = Field(default_factory=list, description="Deterministic assumptions made when requirements were incomplete.")
     kitchen_style: Optional[KitchenStyle] = Field(default=None, description="Preferred primary kitchen layout.")
 
     # Layout Rules, Setbacks & Exclusions
@@ -106,3 +113,13 @@ class FloorPlanRequirements(BaseModel):
         default_factory=list,
         description="Essential details not mentioned or conflicting in the user message."
     )
+
+    @model_validator(mode="after")
+    def clean_incomplete_constraints(self):
+        """Silently drop any constraint where the LLM left all targets empty instead of crashing."""
+        self.constraints = [
+            c for c in self.constraints
+            if
+            c.room_b is not None or c.target_direction is not None or c.plot_side is not None
+        ]
+        return self
