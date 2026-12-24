@@ -60,3 +60,6 @@ A manual editor that runs in the browser and does not use the model. Open a desi
 | `edit.py` | AI redraw of selected rooms |
 | `editor.html` | Manual editing |
  
+ 
+## Running Whole App on Window
+.\window-run.ps1
