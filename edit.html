@@ -1,0 +1,281 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Floor plan editor</title>
+<style>
+  body {
+    font:
+      14px system-ui,
+      sans-serif;
+    margin: 12px;
+    background: #fff;
+    color: #111;
+  }
+
+  button,
+  input,
+  select {
+    font: inherit;
+    margin: 2px;
+    padding: 3px 6px;
+  }
+
+  input[type="number"] {
+    width: 70px;
+  }
+
+  svg {
+    display: block;
+    width: 100%;
+    height: 75vh;
+    touch-action: none;
+  }
+
+  text {
+    font-size: 4.5px;
+    text-anchor: middle;
+    pointer-events: none;
+  }
+</style>
+<div>
+  <input type="file" id="file" accept=".json" multiple />
+  <select id="pick"></select>
+  <button id="undo">Undo</button>
+  <button id="json">Save JSON</button>
+  <button id="png">Save PNG</button>
+</div>
+<div>
+  Add
+  <select id="newType"></select>
+  <button id="add">Add room</button>
+  | Selected
+  <select id="type"></select>
+  width
+  <input id="w" type="number" step="0.1" /> m, depth
+  <input id="h" type="number" step="0.1" /> m
+  <button id="del">Delete</button>
+</div>
+<svg id="svg"></svg>
+<script>
+  const N = ["living","kitchen","bedroom","bathroom","balcony","storage","stair","garden","parking","pool"],
+    C = ["#8dd3c7","#ffffb3","#bebada","#fb8072","#80b1d3","#fdb462","#b3de69","#fccde5","#d9d9d9","#bc80bd" ];
+  const $ = (id) => document.getElementById(id);
+  let plans = [],
+    cur = 0,
+    sel = -1,
+    drag = null,
+    hist = [];
+  const d = () => plans[cur].d,
+    snap = (v) => {
+      const g = d().scale / 10;
+      return Math.round(v / g) * g;
+    };
+  N.forEach((n, i) => {
+    $("type").add(new Option(n, i));
+    $("newType").add(new Option(n, i));
+  });
+  $("newType").value = 4;
+  const save = () => hist.push([cur, JSON.stringify(d())]);
+  const box = (r) => {
+    const x = r.map((p) => p[0]),
+      y = r.map((p) => p[1]);
+    return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)];
+  };
+  const area = (r) =>
+    Math.abs(
+      r.reduce((s, p, i) => {
+        const q = r[(i + 1) % r.length];
+        return s + p[0] * q[1] - q[0] * p[1];
+      }, 0),
+    ) / 2;
+  function draw() {
+    if (!plans.length) return;
+    const o = d().outline,
+      b = box(o),
+      s = d().scale,
+      pts = (r) => r.map((p) => p.join()).join(" ");
+    $("svg").setAttribute(
+      "viewBox",
+      [b[0] - 20, b[1] - 20, b[2] - b[0] + 40, b[3] - b[1] + 40].join(" "),
+    );
+    let h = "";
+    d().rooms.forEach(([t, r], i) => {
+      const c = box(r);
+      h += `<polygon data-r="${i}" points="${pts(r)}" fill="${C[t]}" fill-opacity=".8" stroke="${i == sel ? "#d00" : "#000"}" stroke-width="${i == sel ? 2 : 1}"/>`;
+      h += `<text x="${(c[0] + c[2]) / 2}" y="${(c[1] + c[3]) / 2}">${i + 1}. ${N[t]}</text><text x="${(c[0] + c[2]) / 2}" y="${(c[1] + c[3]) / 2 + 6}">${(area(r) / s / s).toFixed(1)} m²</text>`;
+    });
+    h += `<polygon points="${pts(o)}" fill="none" stroke="#000" stroke-width="2.5" pointer-events="none"/><rect x="${d().door[0] - 3}" y="${d().door[1] - 3}" width="6" height="6" fill="red"/>`;
+    if (sel >= 0) {
+      const [t, r] = d().rooms[sel],
+        c = box(r);
+      r.forEach(
+        (p, i) =>
+          (h += `<circle data-v="${i}" cx="${p[0]}" cy="${p[1]}" r="3" fill="#d00"/>`),
+      );
+      $("type").value = t;
+      $("w").value = ((c[2] - c[0]) / s).toFixed(1);
+      $("h").value = ((c[3] - c[1]) / s).toFixed(1);
+    }
+    $("svg").innerHTML = h;
+  }
+  const at = (e) => {
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
+      $("svg").getScreenCTM().inverse(),
+    );
+    return [p.x, p.y];
+  };
+  $("svg").onpointerdown = (e) => {
+    const v = e.target.dataset.v,
+      r = e.target.dataset.r;
+    if (v === undefined && r === undefined) {
+      sel = -1;
+      draw();
+      return;
+    }
+    if (r !== undefined) sel = +r;
+    save();
+    drag = {
+      v: v === undefined ? null : +v,
+      from: at(e),
+      orig: d().rooms[sel][1].map((p) => [...p]),
+    };
+    draw();
+  };
+  window.onpointermove = (e) => {
+    if (!drag) return;
+    const p = at(e),
+      o = drag.orig;
+    let r = o.map((q) => [...q]);
+    if (drag.v === null) {
+      const dx = snap(p[0] - drag.from[0]),
+        dy = snap(p[1] - drag.from[1]);
+      r = r.map((q) => [q[0] + dx, q[1] + dy]);
+    } else {
+      const c = o[drag.v],
+        to = [snap(p[0]), snap(p[1])];
+      r.forEach((q) => {
+        for (const k of [0, 1]) if (Math.abs(q[k] - c[k]) < 2) q[k] = to[k];
+      });
+    }
+    d().rooms[sel][1] = r;
+    draw();
+  };
+  window.onpointerup = () => (drag = null);
+  function resize() {
+    if (sel < 0) return;
+    const r = d().rooms[sel][1],
+      c = box(r),
+      W = $("w").value * d().scale,
+      H = $("h").value * d().scale;
+    if (!(W > 0 && H > 0)) return;
+    save();
+    d().rooms[sel][1] = r.map((p) => [
+      c[0] + ((p[0] - c[0]) * W) / (c[2] - c[0] || 1),
+      c[1] + ((p[1] - c[1]) * H) / (c[3] - c[1] || 1),
+    ]);
+    draw();
+  }
+  $("w").onchange = $("h").onchange = resize;
+  $("type").onchange = () => {
+    if (sel < 0) return;
+    save();
+    d().rooms[sel][0] = +$("type").value;
+    draw();
+  };
+  $("add").onclick = () => {
+    if (!plans.length) return;
+    save();
+    const b = box(d().outline),
+      s = d().scale,
+      x = b[0],
+      y = b[1],
+      w = 2 * s,
+      h = 1.5 * s;
+    d().rooms.push([
+      +$("newType").value,
+      [
+        [x, y],
+        [x + w, y],
+        [x + w, y + h],
+        [x, y + h],
+      ],
+    ]);
+    sel = d().rooms.length - 1;
+    draw();
+  };
+  $("del").onclick = () => {
+    if (sel < 0) return;
+    save();
+    d().rooms.splice(sel, 1);
+    sel = -1;
+    draw();
+  };
+  $("undo").onclick = () => {
+    const h = hist.pop();
+    if (!h) return;
+    cur = h[0];
+    plans[cur].d = JSON.parse(h[1]);
+    $("pick").value = cur;
+    sel = -1;
+    draw();
+  };
+  $("file").onchange = async (e) => {
+    plans = await Promise.all(
+      [...e.target.files].map(async (f) => ({
+        name: f.name.replace(".json", ""),
+        d: JSON.parse(await f.text()),
+      })),
+    );
+    $("pick").innerHTML = "";
+    plans.forEach((p, i) => $("pick").add(new Option(p.name, i)));
+    cur = 0;
+    sel = -1;
+    hist = [];
+    draw();
+  };
+  $("pick").onchange = () => {
+    cur = +$("pick").value;
+    sel = -1;
+    draw();
+  };
+  const dl = (url, n) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = n;
+    a.click();
+  };
+  $("json").onclick = () => {
+    if (plans.length)
+      dl(
+        URL.createObjectURL(new Blob([JSON.stringify(d())])),
+        plans[cur].name + "_edited.json",
+      );
+  };
+  $("png").onclick = () => {
+    if (!plans.length) return;
+    sel = -1;
+    draw();
+    const s = $("svg").cloneNode(true),
+      v = s.viewBox.baseVal;
+    s.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    s.setAttribute("width", v.width * 5);
+    s.setAttribute("height", v.height * 5);
+    s.insertAdjacentHTML(
+      "afterbegin",
+      "<style>text{font:4.5px sans-serif;text-anchor:middle}</style>",
+    );
+    const i = new Image();
+    i.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = i.width;
+      c.height = i.height;
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff";
+      g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(i, 0, 0);
+      dl(c.toDataURL(), plans[cur].name + ".png");
+    };
+    i.src =
+      "data:image/svg+xml;charset=utf-8," + encodeURIComponent(s.outerHTML);
+  };
+</script>
