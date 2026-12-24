@@ -1,6 +1,9 @@
+# Files
 .idea
 .venv
 .env
 
+# Folders
 __pycache__
 design_*
+ResPlan
