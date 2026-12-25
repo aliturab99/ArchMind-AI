@@ -24,6 +24,9 @@ python edit.py design_1.json --remove 5
 python edit.py design_1.json --redo 1 --add bathroom   shrink/redraw room 1 to fit a new room
 """
 
+#### planner.py
+"""Call the floor plan model from Python or an agent. Keep next to floorplan.py."""
+
 #### How the model works
 The model is a small Transformer (14.5M parameters, 8 layers, 6 attention heads, width 384). It works like a text generator, but its “words” describe a floor plan: special markers, 10 room types and 256 coordinate positions.
 
