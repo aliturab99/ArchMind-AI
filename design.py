@@ -65,7 +65,7 @@
 #     fig.savefig(f"design_{k}.png", dpi=150, bbox_inches="tight"); plt.close(fig)
 #     print(f"design_{k}.png", {n: round(float(v), 3) for n, v in sc.items()})
 
-
+import os
 import argparse, json, torch, matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -140,10 +140,12 @@ for k, rooms in enumerate(cands[:a.keep], 1):
     sc = fp.score(rooms, e["outline"])
     ax.set_title(f"{W:g} x {H:g} m | coverage {sc['coverage']:.0%}, overlap {sc['overlap']:.0%}")
     ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
+
+    os.makedirs("outputs", exist_ok=True)
     
-    with open(f"design_{k}.json", "w") as f:
+    with open(f"outputs/design_{k}.json", "w") as f:
         json.dump({"outline": e["outline"], "door": e["door"], "scale": s, "rooms": rooms}, f)
     
-    fig.savefig(f"design_{k}.png", dpi=150, bbox_inches="tight"); plt.close(fig)
+    fig.savefig(f"outputs/design_{k}.png", dpi=150, bbox_inches="tight"); plt.close(fig)
     
-    print(f"design_{k}.png", {n: round(float(v), 3) for n, v in sc.items()})
+    print(f"outputs/design_{k}.png", {n: round(float(v), 3) for n, v in sc.items()})
