@@ -1,7 +1,3 @@
-"""Find problem rooms, redraw them with edit.py, keep a change only if the plan improves.
-python auto_fix.py outputs/design_4.json
-python auto_fix.py outputs/design_4.json --weights runs/detect/train/weights/best.pt
-"""
 import argparse, json, os, shutil, subprocess, sys
 from shapely.geometry import Polygon
 from shapely.ops import unary_union

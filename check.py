@@ -1,9 +1,3 @@
-"""Check floor plan JSON, and build/use a YOLO issue detector.
-python check.py report design_1.json          exact geometry check -> design_1_fixes.json
-python check.py gen     --count 1500          make unfiltered plans in gen/ to learn from
-python check.py dataset gen                   images + YOLO labels in yolo/
-python check.py predict design_1.json --weights runs/detect/train/weights/best.pt
-"""
 import argparse, glob, json, os, pickle, random
 from shapely.geometry import Polygon
 from shapely.ops import unary_union
