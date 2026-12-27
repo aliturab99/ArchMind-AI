@@ -394,6 +394,17 @@ def apply_default_sizes(requirements: FloorPlanRequirements) -> FloorPlanRequire
     return requirements
 
 
+def reconcile_plot_area(requirements: FloorPlanRequirements) -> FloorPlanRequirements:
+    """Derive plot area from dimensions, which are the pipeline's plot geometry."""
+    if requirements.plot_width_ft is not None and requirements.plot_length_ft is not None:
+        requirements.plot_area_sqft = requirements.plot_width_ft * requirements.plot_length_ft
+        requirements.missing_critical_info = [
+            field for field in normalize_missing_fields(requirements.missing_critical_info)
+            if field != "plot_area_sqft"
+        ]
+    return requirements
+
+
 def validate_requirements(requirements: FloorPlanRequirements | dict[str, Any]) -> list[str]:
     """Return deterministic validation errors without making an LLM call."""
     data = (

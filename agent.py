@@ -18,9 +18,12 @@ from postprocess import (
     clarification_questions,
     default_room_summary_lines,
     normalize_missing_fields,
+    reconcile_plot_area,
     validate_requirements,
 )
 from schemas.requirementsSchema import FloorPlanRequirements
+
+from generation_node import generate_floor_plan
 
 load_dotenv()
 
@@ -53,7 +56,8 @@ Rules:
 - Do NOT add separate `bathroom` entries in `rooms` for attached baths already represented by `attached_bath=True` on bedrooms—only add standalone bathrooms (e.g., powder room, common bath).
 - Put missing critical information in `missing_critical_info` using field keys only: plot_dimensions, plot_area_sqft, entrance_facing, rooms, architectural_style, budget_tier, or additional_details.
 - Do not create constraints for attached baths, open kitchens, laundry, or living-room placement; Python adds these using room IDs.
-- Check for math/unit conflicts (1 marla = 225 sq ft; e.g., 10 marla = 2,250 sq ft vs 40x60 = 2,400 sq ft) and add discrepancies to `missing_critical_info`.
+- When both plot width and length in feet are provided, set plot area to width × length; that calculation is authoritative over a conflicting stated plot area. Do not flag this resolved mismatch as missing information. Keep a separately stated covered area unchanged.
+- Check for other math/unit conflicts (for example, marla conversions) and add unresolved discrepancies to `missing_critical_info`.
 - Remove items from `missing_critical_info` once resolved by the user."""),
     ("human", """Current JSON state:
 {current_json}
@@ -134,6 +138,7 @@ def extract_or_refine(state: ArchMindState) -> dict:
             time.sleep(2 ** attempt)
 
     # Deterministic checks so critical fields are never skipped
+    reconcile_plot_area(updated_req)
     missing = normalize_missing_fields(updated_req.missing_critical_info)
 
     def ensure_missing(label: str, condition: bool):
@@ -346,6 +351,8 @@ builder.add_conditional_edges(
         "extract_or_refine": "extract_or_refine",
     },
 )
-builder.add_edge("prepare_cv_payload", END)
+builder.add_node("generate_floor_plan", generate_floor_plan)
+builder.add_edge("prepare_cv_payload", "generate_floor_plan")
+builder.add_edge("generate_floor_plan", END)
 
 archmind_agent = builder.compile(checkpointer=MemorySaver())
