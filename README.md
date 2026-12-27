@@ -1,5 +1,13 @@
 # ArchMind-AI
 
+## Streamlit app
+
+Run the design assistant with `streamlit run app.py`. After confirming your
+home requirements, the app displays the generated architectural plan and lets
+you change room types, remove rooms, or use the model to redraw/add rooms. AI
+redraw and add actions require a trained model at `floorplan/best.pt`; set
+`FLOORPLAN_MODEL` if it is stored elsewhere.
+
 
 ## Steps to Train AI Model
 
@@ -50,9 +58,9 @@ The model is a small Transformer (14.5M parameters, 8 layers, 6 attention heads,
 #### How edit.py uses the model
 It loads a saved JSON design. Rooms you keep are written into the sequence unchanged, and the model generates only the rooms you ask to redraw or add. New shapes are trimmed so they stay inside the outline and off the kept rooms. It tries 64 times and keeps the best result.
 
-#### `editor.html` (Dummy)
+#### `edit.html`
  
-A manual editor that runs in the browser and does not use the model. Open a design JSON to move, resize, add or delete rooms, then save it as JSON or PNG.
+A manual editor that runs in the browser and does not use the model. Open a design JSON to move, resize, add or delete rooms, then save it as JSON or PNG. The Streamlit app also includes room-type, remove, redraw, and add actions.
 
 #### auto_fix.py
 Find problem rooms, redraw them with edit.py, keep a change only if the plan improves.
@@ -75,7 +83,7 @@ python check.py predict design_1.json --weights runs/detect/train/weights/best.p
 | `floorplan.py` | Data preparation, model, training, test sampling |
 | `design.py` | New layouts from your requirements |
 | `edit.py` | AI redraw of selected rooms |
-| `editor.html` | Manual editing |
+| `edit.html` | Manual browser editing |
  
  
 ## Running Whole App on Window

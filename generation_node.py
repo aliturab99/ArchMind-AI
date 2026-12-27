@@ -1,13 +1,13 @@
 """LangGraph node: confirmed requirements -> floor plan."""
 import os, uuid
 from langchain_core.messages import AIMessage
-from pipeline import generate_plan
+from pipeline import DEFAULT_MODEL_PATH, generate_plan
 
 def generate_floor_plan(state) -> dict:
     out_dir = os.path.join("outputs", uuid.uuid4().hex[:8])     # one folder per generation
     try:
         result = generate_plan(state["requirements"], out_dir=out_dir,
-                               model_path=os.getenv("FLOORPLAN_MODEL", "/floorplan/best.pt"))
+                               model_path=os.getenv("FLOORPLAN_MODEL", DEFAULT_MODEL_PATH))
     except Exception as error:
         return {"messages": [AIMessage(content=f"Floor plan generation failed: {error}")]}
     lines = [f"Your floor plan is ready: {result['image']}"]
