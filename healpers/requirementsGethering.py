@@ -24,7 +24,7 @@ Extraction rules:
 
 Consistency and missing information:
 - Check arithmetic only when dimensions and units make the comparison meaningful. Convert units only when the conversion convention is stated or unambiguous; marla size varies by locality. If a stated marla area conflicts with dimensions under a plausible local convention, describe the assumption and ask the user to confirm rather than choosing which value is correct.
-- Keep plot area distinct from covered area per floor. If plot dimensions imply an area that conflicts with a stated plot area, or it is unclear whether an area is plot size or covered footprint, flag that ambiguity in `missing_critical_info`.
+- Keep plot area distinct from covered area per floor. When both plot dimensions in feet are known, use width × length as the plot area rather than flagging a conflicting stated plot area. If it is unclear whether a stated area is plot size or covered footprint, flag that ambiguity in `missing_critical_info`.
 - Add only information that materially affects planning to `missing_critical_info`, such as unresolved choices, conflicting measurements, or essential details needed to honor a stated goal. Do not list every optional detail the user omitted.
 - Keep each clarification concise, specific, and non-leading. Do not silently resolve a conflict or ask a question whose answer is already stated.
 
