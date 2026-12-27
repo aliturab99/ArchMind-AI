@@ -1,5 +1,10 @@
+# Files
 .idea
 .venv
 .env
+# design_*
 
-raw_cubicasa
+# Folders
+__pycache__
+ResPlan
+outputs

@@ -107,6 +107,7 @@ class FloorPlanRequirements(BaseModel):
     exclusions: list[str] = Field(default_factory=list, description="Explicitly unwanted features or rooms (e.g., 'no basement', 'no bathtubs').")
     architectural_style: Optional[str] = Field(default=None, description="e.g., 'modern', 'minimalist', 'open-concept'.")
     budget_tier: Optional[Literal["economy", "standard", "luxury"]] = Field(default=None, description="Budget category.")
+    plan_result: Optional[dict]
 
     # Handling Ambiguity in Chat
     missing_critical_info: list[str] = Field(
