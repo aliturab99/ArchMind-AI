@@ -14,6 +14,9 @@ TYPES = {"living": "living", "kitchen": "kitchen", "bedroom": "bedroom", "bathro
          "garage": "parking", "garden": "garden",
          "drawing_room": "living", "lounge": "living"}
 FT = 0.3048
+DEFAULT_MODEL_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "floorplan", "best.pt"
+)
 
 def read_request(req):
     wanted, notes = [], []
@@ -86,8 +89,9 @@ def review(image):
     chat = [{"role": "user", "content": [{"type": "image", "url": image}, {"type": "text", "text": ask}]}]
     return vlm(text=chat, max_new_tokens=300, return_full_text=False)[0]["generated_text"]
 
-def generate_plan(req, out_dir="outputs", model_path="/floorplan/best.pt", n=300):
+def generate_plan(req, out_dir="outputs", model_path=None, n=300):
     """req: your requirements dict. Returns image path, plan path and the requirement report."""
+    model_path = model_path or os.getenv("FLOORPLAN_MODEL", DEFAULT_MODEL_PATH)
     wanted, notes = read_request(req)
     W, H = req["plot_width_ft"] * FT, req["plot_length_ft"] * FT
     s = 255 / max(W, H); w, h = round(W * s), round(H * s)
@@ -123,7 +127,10 @@ def generate_plan(req, out_dir="outputs", model_path="/floorplan/best.pt", n=300
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("request"); p.add_argument("--n", type=int, default=300)
-    p.add_argument("--model", default="/floorplan/best.pt"); p.add_argument("--review", action="store_true")
+    p.add_argument(
+        "--model", default=os.getenv("FLOORPLAN_MODEL", DEFAULT_MODEL_PATH)
+    )
+    p.add_argument("--review", action="store_true")
     a = p.parse_args()
     result = generate_plan(json.load(open(a.request)), ".", a.model, a.n)
     print(json.dumps(result, indent=2))

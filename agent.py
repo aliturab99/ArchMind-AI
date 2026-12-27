@@ -32,6 +32,7 @@ load_dotenv()
 class ArchMindState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     requirements: Optional[dict]
+    plan_result: Optional[dict]
     user_confirmed: bool
     is_ready_for_cv: bool
     last_added: list[str]

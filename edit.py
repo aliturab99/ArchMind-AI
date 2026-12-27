@@ -27,7 +27,6 @@ for item in filter(None, a.type.split(",")):
 # (type, polygon or None if it has to be generated)
 plan = [(t, None if i in redo else r) for i, (t, r) in enumerate(d["rooms"], 1) if i not in remove]
 plan += [(fp.ROOMS.index(n), None) for n in a.add.split(",") if n]
-plan.sort(key=lambda x: x[0])
 
 shell = Polygon(outline).buffer(0)
 
@@ -53,6 +52,7 @@ def sample_room(m, seq, dev):
     return list(zip(pts[0::2], pts[1::2]))
 
 if any(r is None for _, r in plan):
+    plan.sort(key=lambda x: x[0])
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     m = fp.LayoutGPT().to(dev).eval()
     m.load_state_dict(torch.load(a.model, map_location=dev)["model"])
