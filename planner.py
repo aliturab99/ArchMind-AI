@@ -1,3 +1,4 @@
+"""Call the floor plan model from Python or an agent. Keep next to floorplan.py."""
 import json, os
 from functools import lru_cache
 import torch, matplotlib
@@ -5,6 +6,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from shapely.geometry import Polygon
 import floorplan as fp
+from clean import clean
 
 @lru_cache(maxsize=1)
 def load_model(path):
@@ -40,6 +42,13 @@ def design_floorplan(rooms, width=None, depth=None, outline=None, door_side="bot
     m, dev = load_model(model_path)
     found = fp.generate(m, e, types, candidates, temperature, dev)
     found = [r for r in found if all(Polygon(p).buffer(0).area / s**2 >= 1 for _, p in r)]
+    cleaned = []
+    for r in found:                     # straight walls, no slivers or overlaps
+        try:
+            cleaned.append(clean({"outline": e["outline"], "door": e["door"], "scale": s, "rooms": r})["rooms"])
+        except ValueError:              # a room too thin to repair
+            pass
+    found = cleaned
     found.sort(key=lambda r: fp.score(r, e["outline"])["score"], reverse=True)
 
     os.makedirs(out_dir, exist_ok=True)
