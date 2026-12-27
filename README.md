@@ -8,6 +8,17 @@ you change room types, remove rooms, or use the model to redraw/add rooms. AI
 redraw and add actions require a trained model at `floorplan/best.pt`; set
 `FLOORPLAN_MODEL` if it is stored elsewhere.
 
+Describe plots in any unit or format. Irregular boundaries are converted to
+ordered corner coordinates in feet, preserved as the generation model's plot
+outline, and checked so generated rooms remain within the boundary.
+For any orthogonal irregular plot, provide every side length and its direction
+in perimeter order from the front/street edge. Directions are relative to the
+front edge (`front`, `inward`, `back`, `outward`), so the app can derive T-, U-,
+L-, or other rectilinear outlines without shape-specific geometry code. For
+non-orthogonal plots, provide ordered corner coordinates or enough offsets and
+angles to locate each corner. Trapezoids can also be described by the
+front/rear widths and both side lengths.
+
 
 ## Steps to Train AI Model
 

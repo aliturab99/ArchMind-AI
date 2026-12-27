@@ -66,7 +66,7 @@ def _fixes(d, bad):
                         L = n * 0.25 * s
                         strip = {"left": box(x0 - L, ay, x0, ay + w), "right": box(x1, ay, x1 + L, ay + w),
                                  "up": box(ax, y0 - L, ax + w, y0), "down": box(ax, y1, ax + w, y1 + L)}[side]
-                        if not shell.buffer(1).contains(strip): break
+                        if not shell.covers(strip): break
                         if strip.intersection(polys[living]).area > 0.05 * s * s:
                             yield _apply(d, living, strip.difference(p)); break
         if f"{name} too big" in bad and name in ("bathroom", "balcony"):   # hand the excess to the living room

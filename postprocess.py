@@ -1,9 +1,14 @@
-from math import isclose
+from math import isclose, sqrt
+from itertools import product
+import re
 from typing import Any
+
+from shapely.geometry import LineString, Polygon
 
 from schemas.requirementsSchema import (
     FloorPlanRequirements,
     KitchenStyle,
+    PlotPoint,
     RoomRequirement,
     RoomType,
     SpatialConstraint,
@@ -20,9 +25,30 @@ DEFAULT_ROOM_SIZES_SQFT = {
     "staircase": 36,
     "dining": 100,
 }
+FT_TO_METRES = 0.3048
+LENGTH_UNIT_FACTORS_TO_FEET = {
+    "feet": 1, "foot": 1, "ft": 1,
+    "meter": 3.280839895, "meters": 3.280839895,
+    "metre": 3.280839895, "metres": 3.280839895, "m": 3.280839895,
+    "centimeter": 0.03280839895, "centimeters": 0.03280839895,
+    "centimetre": 0.03280839895, "centimetres": 0.03280839895,
+    "cm": 0.03280839895,
+    "inch": 1 / 12, "inches": 1 / 12, "in": 1 / 12,
+    "yard": 3, "yards": 3, "yd": 3,
+}
+LENGTH_UNIT_PATTERN = (
+    r"feet|foot|ft|meters?|metres?|m|centimeters?|centimetres?|cm|inches?|in|yards?|yd"
+)
 
 CLARIFICATION_QUESTIONS = {
-    "plot_dimensions": "What are the plot width and length in feet?",
+    "plot_dimensions": (
+        "Describe the plot dimensions in any format (for example, width × depth, side lengths "
+        "with offsets, or ordered corner coordinates). For an irregular plot, identify the "
+        "front/street edge and include enough offsets, turn directions, or angles to locate "
+        "every corner. For an orthogonal plot, provide every side length and each edge direction "
+        "in perimeter order from the front/street edge. For a non-orthogonal plot, provide "
+        "ordered corner coordinates or enough offsets/angles."
+    ),
     "plot_area_sqft": "What is the total plot area in square feet, and does it match the plot dimensions?",
     "entrance_facing": "Which direction does the main entrance face: north, south, east, or west?",
     "rooms": "Which rooms do you need, and how many of each?",
@@ -395,14 +421,364 @@ def apply_default_sizes(requirements: FloorPlanRequirements) -> FloorPlanRequire
 
 
 def reconcile_plot_area(requirements: FloorPlanRequirements) -> FloorPlanRequirements:
-    """Derive plot area from dimensions, which are the pipeline's plot geometry."""
-    if requirements.plot_width_ft is not None and requirements.plot_length_ft is not None:
+    """Derive plot area and bounding dimensions from the plot geometry."""
+    generated_from_side_lengths = (
+        requirements.plot_outline_ft is None
+        and requirements.plot_shape == "irregular"
+        and bool(requirements.plot_side_lengths_ft)
+    )
+    generated_from_trapezoid = (
+        requirements.plot_outline_ft is None
+        and requirements.plot_shape == "irregular"
+        and requirements.plot_trapezoid_ft is not None
+    )
+    if requirements.plot_outline_ft is not None or requirements.plot_shape == "irregular":
+        points = plot_outline_points(requirements)
+        if not is_valid_plot_outline(points):
+            return requirements
+
+        polygon = Polygon(points)
+        min_x, min_y, max_x, max_y = polygon.bounds
+        requirements.plot_outline_ft = [
+            PlotPoint(x_ft=x, y_ft=y) for x, y in points
+        ]
+        if generated_from_side_lengths:
+            shape_name = requirements.plot_shape_description or "orthogonal"
+            assumption = (
+                f"{shape_name.capitalize()} side lengths interpreted in listed order "
+                "from the front/street edge."
+            )
+            if assumption not in requirements.assumptions:
+                requirements.assumptions.append(assumption)
+        if generated_from_trapezoid:
+            assumption = "Trapezoid corners derived from the front/rear widths and both side lengths."
+            if assumption not in requirements.assumptions:
+                requirements.assumptions.append(assumption)
+        requirements.plot_width_ft = max_x - min_x
+        requirements.plot_length_ft = max_y - min_y
+        requirements.plot_area_sqft = polygon.area
+        requirements.missing_critical_info = [
+            field for field in normalize_missing_fields(requirements.missing_critical_info)
+            if field not in {"plot_area_sqft", "plot_dimensions"}
+        ]
+        requirements.plot_shape = (
+            "rectangle"
+            if polygon.area >= (max_x - min_x) * (max_y - min_y) - 1e-6
+            else "irregular"
+        )
+        return requirements
+
+    if requirements.plot_shape != "rectangle":
+        return requirements
+
+    if (
+        requirements.plot_width_ft is not None
+        and requirements.plot_length_ft is not None
+        and requirements.plot_width_ft > 0
+        and requirements.plot_length_ft > 0
+    ):
+        requirements.plot_outline_ft = [
+            PlotPoint(x_ft=0, y_ft=0),
+            PlotPoint(x_ft=requirements.plot_width_ft, y_ft=0),
+            PlotPoint(x_ft=requirements.plot_width_ft, y_ft=requirements.plot_length_ft),
+            PlotPoint(x_ft=0, y_ft=requirements.plot_length_ft),
+        ]
+        requirements.plot_shape = "rectangle"
         requirements.plot_area_sqft = requirements.plot_width_ft * requirements.plot_length_ft
         requirements.missing_critical_info = [
             field for field in normalize_missing_fields(requirements.missing_critical_info)
             if field != "plot_area_sqft"
         ]
     return requirements
+
+
+def plot_outline_points(
+    requirements: FloorPlanRequirements | dict[str, Any],
+) -> list[tuple[float, float]]:
+    """Return ordered plot corners in feet, deriving a rectangle only from known dimensions."""
+    data = (
+        requirements.model_dump(mode="python")
+        if isinstance(requirements, FloorPlanRequirements)
+        else requirements
+    )
+    outline = data.get("plot_outline_ft")
+    if outline:
+        points = [
+            (point.x_ft, point.y_ft)
+            if isinstance(point, PlotPoint)
+            else (point["x_ft"], point["y_ft"])
+            for point in outline
+        ]
+        if len(points) > 1 and points[0] == points[-1]:
+            points.pop()
+        return points
+
+    if outline is not None and data.get("plot_shape") != "irregular":
+        return []
+
+    if data.get("plot_shape") == "irregular":
+        trapezoid = data.get("plot_trapezoid_ft")
+        if trapezoid:
+            return _trapezoid_outline(trapezoid)
+        return _orthogonal_plot_outline(
+            data.get("plot_side_lengths_ft") or [],
+            data.get("plot_shape_description"),
+            data.get("plot_edge_directions"),
+        )
+
+    if "plot_shape" in data and data["plot_shape"] != "rectangle":
+        return []
+
+    width, length = data.get("plot_width_ft"), data.get("plot_length_ft")
+    if width is None or length is None or width <= 0 or length <= 0:
+        return []
+    return [(0, 0), (width, 0), (width, length), (0, length)]
+
+
+def parse_trapezoid_dimensions(text: str) -> dict[str, float] | None:
+    labels = {
+        "front_width_ft": r"front\s+(?:width|side|edge)",
+        "rear_width_ft": r"(?:rear|back)\s+(?:width|side|edge)",
+        "left_side_ft": r"left\s+(?:side|edge)",
+        "right_side_ft": r"right\s+(?:side|edge)",
+    }
+    dimensions = {}
+    for line in text.splitlines():
+        for key, label in labels.items():
+            match = re.search(
+                rf"\b{label}\s*:\s*(\d+(?:\.\d+)?)\s*({LENGTH_UNIT_PATTERN})\b",
+                line,
+                re.IGNORECASE,
+            )
+            if match:
+                factor = LENGTH_UNIT_FACTORS_TO_FEET[match.group(2).lower()]
+                dimensions[key] = float(match.group(1)) * factor
+    return dimensions if len(dimensions) == len(labels) else None
+
+
+def _trapezoid_outline(dimensions: dict[str, Any]) -> list[tuple[float, float]]:
+    """Derive ordered corners from parallel front/rear widths and the two side lengths."""
+    front = dimensions["front_width_ft"]
+    rear = dimensions["rear_width_ft"]
+    left = dimensions["left_side_ft"]
+    right = dimensions["right_side_ft"]
+    base_difference = front - rear
+    if isclose(base_difference, 0, abs_tol=1e-6):
+        return []
+
+    left_offset = (
+        left**2 - right**2 + base_difference**2
+    ) / (2 * base_difference)
+    height_squared = left**2 - left_offset**2
+    if height_squared <= 0:
+        return []
+    height = sqrt(height_squared)
+    points = [
+        (0, 0),
+        (front, 0),
+        (left_offset + rear, height),
+        (left_offset, height),
+    ]
+    return points if is_valid_plot_outline(points) else []
+
+
+def parse_ordered_plot_side_lengths(text: str) -> list[float] | None:
+    """Parse ordered orthogonal-boundary side lengths from a labeled dimensions line."""
+    match = re.search(
+        r"(?i)\b(?:(?:plot\s+)?(?:dimensions?|side\s+lengths?|boundary\s+lengths?))"
+        r"\s*:\s*([^\r\n]+)",
+        text,
+    )
+    if not match:
+        return None
+
+    values_text = match.group(1)
+    values = re.findall(r"\d+(?:\.\d+)?", values_text)
+    units = re.findall(
+        rf"\b({LENGTH_UNIT_PATTERN})\b",
+        values_text,
+        flags=re.IGNORECASE,
+    )
+    if len(values) < 4 or len(values) % 2 or not units:
+        return None
+
+    factors = {LENGTH_UNIT_FACTORS_TO_FEET[unit.lower()] for unit in units}
+    if len(factors) != 1:
+        return None
+    factor = factors.pop()
+    return [float(value) * factor for value in values]
+
+
+def _orthogonal_plot_outline(
+    side_lengths: list[float],
+    shape_description: str | None = None,
+    edge_directions: list[str] | None = None,
+) -> list[tuple[float, float]]:
+    """Build an orthogonal polygon from ordered sides and, when present, their directions."""
+    if (
+        len(side_lengths) < 4
+        or len(side_lengths) % 2
+        or any(length <= 0 for length in side_lengths)
+    ):
+        return []
+
+    if edge_directions is not None:
+        if len(edge_directions) != len(side_lengths) or edge_directions[0] != "front":
+            return []
+        vectors = {
+            "front": (1, 0),
+            "inward": (0, 1),
+            "back": (-1, 0),
+            "outward": (0, -1),
+        }
+        points = [(0.0, 0.0)]
+        x = y = 0.0
+        for length, direction in zip(side_lengths, edge_directions):
+            vector = vectors.get(direction)
+            if vector is None:
+                return []
+            x += vector[0] * length
+            y += vector[1] * length
+            points.append((x, y))
+        if not isclose(x, 0, abs_tol=0.01) or not isclose(y, 0, abs_tol=0.01):
+            return []
+        outline = [(round(x, 6), round(y, 6)) for x, y in points[:-1]]
+        return outline if is_valid_plot_outline(outline) else []
+
+    if len(side_lengths) > 16:
+        return []
+
+    def closing_directions(indices: range) -> list[dict[int, int]]:
+        options = []
+        remaining = list(indices)[1:]
+        for signs in product((-1, 1), repeat=len(remaining)):
+            directions = {indices.start: 1}
+            directions.update(zip(remaining, signs))
+            if isclose(
+                sum(directions[index] * side_lengths[index] for index in indices),
+                0,
+                rel_tol=0,
+                abs_tol=0.01,
+            ):
+                options.append(directions)
+        return options
+
+    horizontal_options = closing_directions(range(0, len(side_lengths), 2))
+    vertical_options = closing_directions(range(1, len(side_lengths), 2))
+    candidates = []
+    for horizontal, vertical in product(horizontal_options, vertical_options):
+        directions = horizontal | vertical
+        points = [(0.0, 0.0)]
+        x = y = 0.0
+        for index, length in enumerate(side_lengths):
+            if index % 2:
+                y += directions[index] * length
+            else:
+                x += directions[index] * length
+            points.append((x, y))
+        if not isclose(x, 0, abs_tol=0.01) or not isclose(y, 0, abs_tol=0.01):
+            continue
+        outline = [(round(x, 6), round(y, 6)) for x, y in points[:-1]]
+        if is_valid_plot_outline(outline):
+            candidates.append(outline)
+
+    shape = (shape_description or "").lower().replace("-", " ").strip()
+    if shape.startswith("u "):
+        candidates = [points for points in candidates if _opens_as_u_at_back(points)]
+    elif shape.startswith("l "):
+        candidates = [points for points in candidates if _reflex_corner_count(points) == 1]
+
+    return candidates[0] if len(candidates) == 1 else []
+
+
+def _reflex_corner_count(points: list[tuple[float, float]]) -> int:
+    signed_area = sum(
+        points[index][0] * points[(index + 1) % len(points)][1]
+        - points[(index + 1) % len(points)][0] * points[index][1]
+        for index in range(len(points))
+    )
+    orientation = 1 if signed_area > 0 else -1
+    reflex_count = 0
+    for index, current in enumerate(points):
+        previous = points[index - 1]
+        following = points[(index + 1) % len(points)]
+        cross = (
+            (current[0] - previous[0]) * (following[1] - current[1])
+            - (current[1] - previous[1]) * (following[0] - current[0])
+        )
+        if cross * orientation < -1e-8:
+            reflex_count += 1
+    return reflex_count
+
+
+def _opens_as_u_at_back(points: list[tuple[float, float]]) -> bool:
+    polygon = Polygon(points)
+    min_x, _, max_x, max_y = polygon.bounds
+    y = max_y - max((max_y - polygon.bounds[1]) * 1e-6, 1e-6)
+    section = polygon.intersection(LineString([(min_x - 1, y), (max_x + 1, y)]))
+    components = getattr(section, "geoms", (section,))
+    return sum(
+        1 for component in components
+        if component.geom_type == "LineString" and component.length > 1e-6
+    ) == 2
+
+
+def is_valid_plot_outline(points: list[tuple[float, float]]) -> bool:
+    if len(points) < 3 or len(set(points)) < 3:
+        return False
+    if any(point == points[(index + 1) % len(points)] for index, point in enumerate(points)):
+        return False
+    polygon = Polygon(points)
+    return polygon.is_valid and polygon.area > 0
+
+
+def build_plot_environment(requirements: dict[str, Any]) -> tuple[dict[str, Any], float]:
+    """Convert plot corners in feet into the 256-grid geometry used by the layout model."""
+    points = plot_outline_points(requirements)
+    if not is_valid_plot_outline(points):
+        raise ValueError("Provide plot dimensions or a valid ordered plot outline in feet.")
+
+    shell = Polygon(points)
+    min_x, min_y, max_x, max_y = shell.bounds
+    width_m, depth_m = (max_x - min_x) * FT_TO_METRES, (max_y - min_y) * FT_TO_METRES
+    scale = 255 / max(width_m, depth_m)
+
+    def quantize(point: tuple[float, float]) -> tuple[int, int]:
+        return tuple(
+            round((coordinate - origin) * FT_TO_METRES * scale)
+            for coordinate, origin in zip(point, (min_x, min_y))
+        )
+
+    outline = [quantize(point) for point in points]
+    if not is_valid_plot_outline(outline):
+        raise ValueError("The plot corners are too close together for the layout model's coordinate grid.")
+    bounding_area = (max_x - min_x) * (max_y - min_y)
+    is_irregular = (
+        requirements.get("plot_outline_ft") is not None
+        and shell.area < bounding_area - 1e-6
+    )
+    if is_irregular:
+        front_left, front_right = outline[:2]
+        door = tuple(
+            round(start + 0.3 * (end - start))
+            for start, end in zip(front_left, front_right)
+        )
+    else:
+        width, depth = round(width_m * scale), round(depth_m * scale)
+        door = {
+            "south": (0.3 * width, depth),
+            "north": (0.3 * width, 0),
+            "east": (width, 0.5 * depth),
+            "west": (0, 0.5 * depth),
+        }.get(requirements.get("entrance_facing"), (0.3 * width, depth))
+
+    environment = {
+        "id": 0,
+        "door": tuple(map(round, door)),
+        "outline": outline,
+        "rooms": [],
+    }
+    return environment, scale
 
 
 def validate_requirements(requirements: FloorPlanRequirements | dict[str, Any]) -> list[str]:
@@ -422,13 +798,42 @@ def validate_requirements(requirements: FloorPlanRequirements | dict[str, Any]) 
     plot_area = data.get("plot_area_sqft")
     width = data.get("plot_width_ft")
     length = data.get("plot_length_ft")
-    if plot_area is not None and width is not None and length is not None:
+    outline_data = data.get("plot_outline_ft")
+    outline_points = plot_outline_points(data)
+    outline_polygon = Polygon(outline_points) if outline_points else None
+    if outline_data is not None and not is_valid_plot_outline(outline_points):
+        errors.append(
+            "Plot outline must have at least 3 distinct corners and form a valid, non-self-intersecting shape."
+        )
+    elif data.get("plot_shape") == "irregular" and not outline_points:
+        if data.get("plot_trapezoid_ft"):
+            errors.append(
+                "The trapezoid widths and side lengths do not define a valid plot; verify the measurements."
+            )
+        elif data.get("plot_side_lengths_ft"):
+            errors.append(
+                "Ordered orthogonal plot sides and directions must close; provide one direction "
+                "per side or ordered corner coordinates if the outline remains ambiguous."
+            )
+        else:
+            errors.append("An irregular plot requires ordered corner coordinates.")
+    if (width is not None and width <= 0) or (length is not None and length <= 0):
+        errors.append("Plot width and depth must be greater than zero.")
+    if (
+        not outline_points
+        and plot_area is not None
+        and width is not None
+        and length is not None
+    ):
         calculated_area = width * length
         if not isclose(plot_area, calculated_area, rel_tol=0, abs_tol=0.01):
             errors.append(
                 f"Plot area mismatch: {plot_area:g} sq ft does not equal "
                 f"width × length ({width:g} × {length:g} = {calculated_area:g} sq ft)."
             )
+
+    if outline_polygon is not None and outline_polygon.is_valid and outline_polygon.area > 0:
+        plot_area = outline_polygon.area
 
     if plot_area is not None:
         estimated_room_area = 0.0

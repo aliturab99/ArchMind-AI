@@ -9,6 +9,7 @@ class ReconcilePlotAreaTests(unittest.TestCase):
         requirements = FloorPlanRequirements(
             plot_width_ft=34,
             plot_length_ft=60,
+            plot_shape="rectangle",
             plot_area_sqft=2374,
             covered_area_per_floor_sqft=1800,
             missing_critical_info=["plot_area_sqft"],

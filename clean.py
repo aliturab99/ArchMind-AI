@@ -24,10 +24,17 @@ def clean(d, tol=0.3):
 
     xs = sorted({fx(p[0]) for p in pts} | {p[0] for p in d["outline"]})
     ys = sorted({fy(p[1]) for p in pts} | {p[1] for p in d["outline"]})
-    cells = [box(a, b, c, e) for a, c in zip(xs, xs[1:]) for b, e in zip(ys, ys[1:])]
-    cells = [c for c in cells if shell.contains(c.representative_point())]
+    cells = []
+    for a, c in zip(xs, xs[1:]):
+        for b, e in zip(ys, ys[1:]):
+            clipped = box(a, b, c, e).intersection(shell)
+            cells.extend(p for p in parts(clipped) if p.area > 1e-8)
     order = sorted(range(len(rooms)), key=lambda i: rooms[i].area)          # small rooms win overlaps
-    owner = [next((i for i in order if rooms[i].contains(c.centroid)), None) for c in cells]
+    owner = []
+    for cell in cells:
+        overlaps = [room.intersection(cell).area for room in rooms]
+        owner.append(max(order, key=overlaps.__getitem__)
+                     if overlaps and max(overlaps) > 1e-8 else None)
 
     changed = True
     while changed:                                                         # fill narrow gaps

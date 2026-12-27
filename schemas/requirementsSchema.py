@@ -83,6 +83,29 @@ class PlotSetback(BaseModel):
     purpose: Optional[str] = Field(default=None, description="e.g., 'ventilation and laundry', 'front lawn'.")
 
 
+class PlotPoint(BaseModel):
+    x_ft: float = Field(..., allow_inf_nan=False, description="Horizontal plot coordinate in feet, measured from the front-left corner.")
+    y_ft: float = Field(..., allow_inf_nan=False, description="Depth coordinate in feet, measured inward from the front edge.")
+
+
+PlotEdgeDirection = Literal["front", "inward", "back", "outward"]
+
+
+class TrapezoidPlotDimensions(BaseModel):
+    front_width_ft: float = Field(
+        ..., gt=0, allow_inf_nan=False, description="Width of the front/street edge in feet."
+    )
+    rear_width_ft: float = Field(
+        ..., gt=0, allow_inf_nan=False, description="Width of the edge opposite the front in feet."
+    )
+    left_side_ft: float = Field(
+        ..., gt=0, allow_inf_nan=False, description="Length of the left boundary from the front."
+    )
+    right_side_ft: float = Field(
+        ..., gt=0, allow_inf_nan=False, description="Length of the right boundary from the front."
+    )
+
+
 class FloorPlanRequirements(BaseModel):
     # Plot & Overall Structure
     plot_area_sqft: Optional[float] = Field(default=None, description="Total plot area in sq ft (e.g., width * length).")
@@ -92,6 +115,45 @@ class FloorPlanRequirements(BaseModel):
     )
     plot_width_ft: Optional[float] = Field(default=None, description="Frontage or width of the plot in feet.")
     plot_length_ft: Optional[float] = Field(default=None, description="Depth or length of the plot in feet.")
+    plot_outline_ft: Optional[list[PlotPoint]] = Field(
+        default=None,
+        description=(
+            "Ordered boundary corners in feet, starting at the front-left corner; the first two "
+            "points form the front/street edge, x runs along the frontage, and y runs inward. "
+            "For irregular plots, provide this or enough ordered side measurements to derive it; "
+            "do not replace the true boundary with a bounding rectangle."
+        ),
+    )
+    plot_shape: Optional[Literal["rectangle", "irregular"]] = Field(
+        default=None,
+        description="Use irregular for any non-rectangular plot.",
+    )
+    plot_shape_description: Optional[str] = Field(
+        default=None,
+        description="The user's shape/topology name, such as U-shaped, L-shaped, or trapezoid.",
+    )
+    plot_side_lengths_ft: Optional[list[float]] = Field(
+        default=None,
+        description=(
+            "All positive orthogonal-boundary side lengths in perimeter order, starting with "
+            "the front/street edge. Convert each value to feet."
+        ),
+    )
+    plot_edge_directions: Optional[list[PlotEdgeDirection]] = Field(
+        default=None,
+        description=(
+            "For plot_side_lengths_ft, provide one local direction per side in the same order. "
+            "The first must be front; front=+x along frontage, inward=+y, back=-x, outward=-y. "
+            "This defines any orthogonal polygon without shape-specific assumptions."
+        ),
+    )
+    plot_trapezoid_ft: Optional[TrapezoidPlotDimensions] = Field(
+        default=None,
+        description=(
+            "For a trapezoid, capture front and rear parallel widths and left/right side lengths "
+            "in feet. The front edge is the street side."
+        ),
+    )
     floors: int = Field(default=1, ge=1, le=5, description="Number of stories/floors requested.")
     entrance_facing: Optional[Direction] = Field(default=None, description="Direction the main entrance faces.")
 
