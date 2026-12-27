@@ -54,6 +54,20 @@ It loads a saved JSON design. Rooms you keep are written into the sequence uncha
  
 A manual editor that runs in the browser and does not use the model. Open a design JSON to move, resize, add or delete rooms, then save it as JSON or PNG.
 
+#### auto_fix.py
+Find problem rooms, redraw them with edit.py, keep a change only if the plan improves.
+python auto_fix.py outputs/design_4.json
+python auto_fix.py outputs/design_4.json --weights runs/detect/train/weights/best.pt
+
+#### check.py
+Check floor plan JSON, and build/use a YOLO issue detector.
+
+if need to train Yolo (Trained on my side but dataset is not working properly but need to make the dataset more perfect by editing gen function)
+python check.py report design_1.json --> exact geometry check -> design_1_fixes.json
+python check.py gen --count 1500 --> make unfiltered plans in gen/ to learn from
+python check.py dataset gen --> images + YOLO labels in yolo/
+python check.py predict design_1.json --weights runs/detect/train/weights/best.pt
+
 #### Files
  
 | File | Purpose |
