@@ -1,6 +1,7 @@
 # Files
 .idea
 .venv
+venv
 .env
 # design_*
 
@@ -8,3 +9,5 @@
 __pycache__
 ResPlan
 outputs
+floor-plan-dataset
+floor-plan-segmentation-clean
