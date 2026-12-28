@@ -1,5 +1,5 @@
 """ArchMind-AI web app.   pip install streamlit    then:   streamlit run app.py"""
-import importlib, json, os, sys, uuid
+import hashlib, importlib, json, os, sys, uuid
 from pathlib import Path
 import streamlit as st
 from langchain_core.messages import AIMessage, HumanMessage
@@ -9,22 +9,66 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT)); os.chdir(ROOT)
 st.set_page_config(page_title="ArchMind-AI", page_icon="🏠", layout="wide")
 
-@st.cache_resource
-def load_agent():
-    """Finds your LangGraph file by its `archmind_agent = ` line, so its name does not matter."""
-    for f in ROOT.glob("*.py"):
-        if f.name != "app.py" and "\narchmind_agent = " in f.read_text(encoding="utf-8", errors="ignore"):
-            return importlib.import_module(f.stem).archmind_agent
+AGENT_DEPENDENCIES = (
+    "schemas.requirementsSchema",
+    "postprocess",
+    "clean",
+    "floorplan",
+    "quality",
+    "planner",
+    "pipeline",
+    "generation_node",
+)
+
+
+def find_agent_file():
+    for file in sorted(ROOT.glob("*.py")):
+        if file.name != "app.py" and "\narchmind_agent = " in file.read_text(
+            encoding="utf-8",
+            errors="ignore",
+        ):
+            return file
     raise RuntimeError("No file with 'archmind_agent = ...' found next to app.py")
 
-agent = load_agent()
+
+def agent_source_signature(agent_file):
+    digest = hashlib.sha256()
+    for module_name in (*AGENT_DEPENDENCIES, agent_file.stem):
+        source = ROOT.joinpath(*module_name.split(".")).with_suffix(".py")
+        if source.is_file():
+            digest.update(module_name.encode("utf-8"))
+            digest.update(source.read_bytes())
+    return digest.hexdigest()
+
+
+@st.cache_resource(max_entries=1)
+def load_agent(module_name, source_signature):
+    if not source_signature:
+        raise ValueError("An agent source signature is required.")
+    for dependency in (*AGENT_DEPENDENCIES, module_name):
+        module = sys.modules.get(dependency)
+        if module is not None:
+            importlib.reload(module)
+    return importlib.import_module(module_name).archmind_agent
+
+agent_file = find_agent_file()
+source_signature = agent_source_signature(agent_file)
+agent = load_agent(agent_file.stem, source_signature)
 ss = st.session_state
 
 def reset():
     ss.thread, ss.chat, ss.waiting, ss.plan = uuid.uuid4().hex, [], False, None
     ss.kind = None
 
-if "kind" not in ss: reset()
+if "kind" not in ss:
+    reset()
+elif ss.get("agent_source_signature") != source_signature:
+    reset()
+    ss.chat.append((
+        "assistant",
+        "The floor-plan engine was refreshed. Start a new project to use the updated requirements.",
+    ))
+ss.agent_source_signature = source_signature
 config = {"configurable": {"thread_id": ss.thread}}
 
 def send(text):

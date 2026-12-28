@@ -1,4 +1,5 @@
 import os
+import re
 import time
 from typing import Annotated, Optional
 from typing_extensions import TypedDict
@@ -11,17 +12,22 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.types import Command, interrupt
+from shapely.geometry import Polygon
 
 from postprocess import (
     add_default_rooms,
     apply_default_sizes,
     clarification_questions,
     default_room_summary_lines,
+    is_valid_plot_outline,
     normalize_missing_fields,
+    parse_ordered_plot_side_lengths,
+    parse_trapezoid_dimensions,
+    plot_outline_points,
     reconcile_plot_area,
     validate_requirements,
 )
-from schemas.requirementsSchema import FloorPlanRequirements
+from schemas.requirementsSchema import FloorPlanRequirements, TrapezoidPlotDimensions
 
 from generation_node import generate_floor_plan
 
@@ -56,8 +62,14 @@ Rules:
 - When the user revises a room count or specification, replace the previous entry for that room type rather than duplicating it.
 - Do NOT add separate `bathroom` entries in `rooms` for attached baths already represented by `attached_bath=True` on bedrooms—only add standalone bathrooms (e.g., powder room, common bath).
 - Put missing critical information in `missing_critical_info` using field keys only: plot_dimensions, plot_area_sqft, entrance_facing, rooms, architectural_style, budget_tier, or additional_details.
+- Accept plot information in any wording or unit, including dimensions supplied in a later chat turn. Convert measurements to feet and use all prior user messages; do not ask the user to repeat known plot data. Set `plot_shape` to `rectangle` only for an actual rectangle or `irregular` for any other boundary, and preserve any topology description in `plot_shape_description`. Never replace an irregular outline with its bounding rectangle.
+- For any orthogonal/rectilinear plot—not just named L-, T-, or U-shapes—when the user gives perimeter side lengths in order, put every length in `plot_side_lengths_ft` and one matching direction per edge in `plot_edge_directions`. Directions are local to the front edge: `front` is +x, `inward` is +y, `back` is -x, and `outward` is -y. The first edge is `front`; directions and lengths must describe the complete closed boundary. Use this generic representation to derive corners; do not rely on a shape-specific template. For the supplied U-shaped sequence `50x40x15x25x20x25x15x40 ft`, the corresponding local directions are `front, inward, back, outward, back, inward, back, outward`.
+- A compact `x`-separated list may describe component widths/depths/offsets, not one length per boundary edge. Interpret it using the stated plot shape and verify closure before treating it as a perimeter. Example: a T-shaped plot described as `50x20x15x25x15x20 ft` can mean a 50-ft-wide, 20-ft-deep front bar; 15-ft side offsets; and a 20-ft-wide, 25-ft-deep centered stem. Since 15+20+15=50, derive its full eight-edge outline: `(0,0),(50,0),(50,20),(35,20),(35,45),(15,45),(15,20),(0,20)`. Its perimeter lengths are `[50,20,15,25,20,25,15,20]`, with directions `[front,inward,back,inward,back,outward,back,outward]`. Do not ask for dimensions again when this or another stated component layout closes consistently.
+- For non-orthogonal plots, convert stated corner coordinates, bearings, or offsets into ordered `plot_outline_ft` corners. Side lengths alone do not uniquely determine a general polygon; if turn directions/angles are absent and the outline is ambiguous, ask only for the missing turns/offsets rather than asking for width, depth, or area again. When a complete ordered perimeter is available, do not leave `plot_dimensions` missing; derive plot area from the polygon.
+- Normalize the front-left corner to (0,0), x along the front edge, and y inward; the first two points must be the front/street edge. A rectangle uses (0,0), (width,0), (width,depth), (0,depth). For a trapezoid described by front/rear widths and left/right side lengths, preserve those values in `plot_trapezoid_ft`; Python derives its height and corners when geometrically consistent.
+- If the user identifies a road or street on a compass side and gives no different entrance direction, use that side for `entrance_facing` and as the plot's front edge.
 - Do not create constraints for attached baths, open kitchens, laundry, or living-room placement; Python adds these using room IDs.
-- When both plot width and length in feet are provided, set plot area to width × length; that calculation is authoritative over a conflicting stated plot area. Do not flag this resolved mismatch as missing information. Keep a separately stated covered area unchanged.
+- For a rectangular plot, width × length determines plot area. When `plot_outline_ft` describes an irregular plot, its polygon area is authoritative over its bounding width × depth. An irregular plot without enough information for its corners is missing `plot_dimensions`; never assume it is rectangular. Do not mark plot area as missing when it can be computed from the geometry, or mark `additional_details` missing solely because the plot is irregular. Keep a separately stated covered area unchanged.
 - Check for other math/unit conflicts (for example, marla conversions) and add unresolved discrepancies to `missing_critical_info`.
 - Remove items from `missing_critical_info` once resolved by the user."""),
     ("human", """Current JSON state:
@@ -138,15 +150,120 @@ def extract_or_refine(state: ArchMindState) -> dict:
                 }
             time.sleep(2 ** attempt)
 
+    user_messages = [
+        str(message.content)
+        for message in state["messages"]
+        if isinstance(message, HumanMessage)
+    ]
+    mentioned_shape = None
+    shape_description = None
+    for message in user_messages:
+        if re.search(r"\btrapezoid(?:al)?\b", message, re.IGNORECASE):
+            mentioned_shape = "trapezoid"
+            shape_description = "trapezoid"
+        elif re.search(r"\bU(?:-|\s)?shaped?\b", message, re.IGNORECASE):
+            mentioned_shape = "u_shape"
+            shape_description = "U-shaped"
+        elif re.search(r"\bL(?:-|\s)?shaped?\b", message, re.IGNORECASE):
+            mentioned_shape = "l_shape"
+            shape_description = "L-shaped"
+        elif re.search(r"\brectang(?:le|ular)\b", message, re.IGNORECASE):
+            mentioned_shape = "rectangle"
+            shape_description = "rectangle"
+        else:
+            shape_match = re.search(r"\b([a-z]+(?:-|\s)shaped?)\b", message, re.IGNORECASE)
+            if shape_match:
+                mentioned_shape = "other_shape"
+                shape_description = shape_match.group(1)
+
+    geometry_recovered_from_text = False
+    if mentioned_shape in {"trapezoid", "l_shape", "u_shape"}:
+        updated_req.plot_shape = "irregular"
+        updated_req.plot_shape_description = {
+            "trapezoid": "trapezoid",
+            "l_shape": "L-shaped",
+            "u_shape": "U-shaped",
+        }[mentioned_shape]
+        if mentioned_shape == "trapezoid":
+            updated_req.plot_side_lengths_ft = None
+            for message in reversed(user_messages):
+                dimensions = parse_trapezoid_dimensions(message)
+                if dimensions:
+                    updated_req.plot_trapezoid_ft = TrapezoidPlotDimensions.model_validate(
+                        dimensions
+                    )
+                    updated_req.plot_outline_ft = None
+                    geometry_recovered_from_text = True
+                    break
+        else:
+            updated_req.plot_trapezoid_ft = None
+            for message in reversed(user_messages):
+                side_lengths = parse_ordered_plot_side_lengths(message)
+                if side_lengths:
+                    updated_req.plot_side_lengths_ft = side_lengths
+                    updated_req.plot_outline_ft = None
+                    geometry_recovered_from_text = True
+                    break
+    elif mentioned_shape == "rectangle":
+        updated_req.plot_shape = "rectangle"
+    else:
+        if mentioned_shape == "other_shape":
+            updated_req.plot_shape = "irregular"
+            updated_req.plot_shape_description = (
+                updated_req.plot_shape_description or shape_description
+            )
+
+        outline_points = plot_outline_points(updated_req)
+        has_nonrectangular_outline = False
+        if outline_points and is_valid_plot_outline(outline_points):
+            polygon = Polygon(outline_points)
+            min_x, min_y, max_x, max_y = polygon.bounds
+            has_nonrectangular_outline = (
+                polygon.area < (max_x - min_x) * (max_y - min_y) - 1e-6
+            )
+        has_complete_edge_directions = (
+            bool(updated_req.plot_side_lengths_ft)
+            and updated_req.plot_edge_directions is not None
+            and len(updated_req.plot_side_lengths_ft) == len(updated_req.plot_edge_directions)
+        )
+        if has_complete_edge_directions:
+            updated_req.plot_shape = "irregular"
+            updated_req.plot_outline_ft = None
+        elif not has_nonrectangular_outline:
+            for message in reversed(user_messages):
+                side_lengths = parse_ordered_plot_side_lengths(message)
+                if side_lengths and (
+                    updated_req.plot_shape == "irregular"
+                    or mentioned_shape == "other_shape"
+                    or len(side_lengths) > 4
+                ):
+                    updated_req.plot_shape = "irregular"
+                    updated_req.plot_shape_description = (
+                        updated_req.plot_shape_description or shape_description
+                    )
+                    updated_req.plot_trapezoid_ft = None
+                    updated_req.plot_side_lengths_ft = side_lengths
+                    updated_req.plot_outline_ft = None
+                    geometry_recovered_from_text = True
+                    break
+
     # Deterministic checks so critical fields are never skipped
     reconcile_plot_area(updated_req)
     missing = normalize_missing_fields(updated_req.missing_critical_info)
+    if geometry_recovered_from_text and is_valid_plot_outline(
+        plot_outline_points(updated_req)
+    ):
+        missing = [field for field in missing if field != "additional_details"]
 
     def ensure_missing(label: str, condition: bool):
         if condition and label not in missing:
             missing.append(label)
 
-    ensure_missing("plot_dimensions", not updated_req.plot_width_ft or not updated_req.plot_length_ft)
+    outline_points = plot_outline_points(updated_req)
+    ensure_missing(
+        "plot_dimensions",
+        not is_valid_plot_outline(outline_points),
+    )
     ensure_missing("entrance_facing", not updated_req.entrance_facing)
     ensure_missing("rooms", not updated_req.rooms)
     ensure_missing("architectural_style", not updated_req.architectural_style)
@@ -226,14 +343,34 @@ def _summary_text(req: FloorPlanRequirements) -> str:
         for room in req.rooms
     ]
     facing = req.entrance_facing.value if req.entrance_facing else "unspecified"
+    plot_summary = (
+        f"- Plot: trapezoid, front width {req.plot_trapezoid_ft.front_width_ft:g} ft, "
+        f"rear width {req.plot_trapezoid_ft.rear_width_ft:g} ft, "
+        f"depth {req.plot_length_ft:g} ft ({req.plot_area_sqft:g} sq ft)"
+        if req.plot_trapezoid_ft
+        else f"- Plot: {req.plot_width_ft}x{req.plot_length_ft} ft "
+        f"({req.plot_area_sqft} sq ft)"
+    )
+    if req.plot_shape_description and not req.plot_trapezoid_ft:
+        plot_summary += f", {req.plot_shape_description}"
     summary = (
         f"Here is your complete floor plan summary:\n"
-        f"- Plot: {req.plot_width_ft}x{req.plot_length_ft} ft "
-        f"({req.plot_area_sqft} sq ft), {req.floors} floors, facing {facing}\n"
+        f"{plot_summary}, {req.floors} floors, facing {facing}\n"
         f"- Style & Budget: {req.architectural_style}, {req.budget_tier}\n"
         f"- Kitchen: {req.kitchen_style.value if req.kitchen_style else 'standard'}\n"
         f"- Rooms:\n" + "\n".join(room_lines)
     )
+    if req.plot_outline_ft:
+        corners = ", ".join(
+            f"({point.x_ft:g}, {point.y_ft:g})" for point in req.plot_outline_ft
+        )
+        summary += f"\n- Plot corners in feet (front edge first): {corners}"
+    if req.plot_trapezoid_ft:
+        dimensions = req.plot_trapezoid_ft
+        summary += (
+            f"\n- Trapezoid side lengths in feet: left {dimensions.left_side_ft:g}, "
+            f"right {dimensions.right_side_ft:g}"
+        )
     default_lines = default_room_summary_lines(req)
     if default_lines:
         summary += "\n- " + "\n- ".join(default_lines)

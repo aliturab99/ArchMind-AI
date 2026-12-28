@@ -8,10 +8,12 @@ import floorplan as fp
 from clean import clean, warnings
 from planner import load_model
 from quality import candidates
+from postprocess import build_plot_environment
 
 TYPES = {"living": "living", "kitchen": "kitchen", "bedroom": "bedroom", "bathroom": "bathroom", "bath": "bathroom",
          "balcony": "balcony", "storage": "storage", "store": "storage", "laundry": "storage",
-         "garage": "parking", "garden": "garden",
+         "garage": "parking", "parking": "parking", "car_parking": "parking",
+         "dining": "living", "garden": "garden",
          "drawing_room": "living", "lounge": "living"}
 FT = 0.3048
 DEFAULT_MODEL_PATH = os.path.join(
@@ -28,6 +30,8 @@ def read_request(req):
     for r in rooms:
         t = TYPES.get(r["room_type"])
         if not t: notes.append(f"{r['id']} ({r['room_type']}) is not a room type the model knows"); continue
+        if r["room_type"] == "dining":
+            notes.append(f"{r['id']} is represented with a living-area shape; the model has no separate dining-room type")
         for k in range(r.get("count") or 1):
             wanted.append({**r, "id": r["id"] if k == 0 else f"{r['id']}#{k+1}", "type": fp.ROOMS.index(t)})
     if (req.get("floors") or 1) > 1: notes.append("only one floor is generated")
@@ -73,6 +77,23 @@ def check(req, wanted, links, d):
         way, i = c.get("target_direction"), idx.get(c["room_a"])
         if c["relation"] == "located_at" and way and i is not None:
             p = polys[i].centroid
+            if req.get("plot_shape") == "irregular":
+                local_directions = {
+                    "south": {"east": (0, 1), "west": (0, -1), "north": (1, 1), "south": (1, -1)},
+                    "north": {"east": (0, -1), "west": (0, 1), "north": (1, -1), "south": (1, 1)},
+                    "east": {"north": (0, 1), "south": (0, -1), "west": (1, 1), "east": (1, -1)},
+                    "west": {"north": (0, -1), "south": (0, 1), "east": (1, 1), "west": (1, -1)},
+                }
+                direction = local_directions.get(req.get("entrance_facing"), {}).get(way)
+                if direction:
+                    axis, sign = direction
+                    coordinate = (p.x, p.y)[axis]
+                    midpoint = ((x0 + x1) / 2, (y0 + y1) / 2)[axis]
+                    test(
+                        coordinate > midpoint if sign > 0 else coordinate < midpoint,
+                        f"{c['room_a']} on the {way} side",
+                    )
+                    continue
             ok = {"east": p.x > (x0+x1)/2, "west": p.x < (x0+x1)/2, "north": p.y < (y0+y1)/2, "south": p.y > (y0+y1)/2}
             test(ok.get(way, False), f"{c['room_a']} on the {way} side")
     for w in warnings(d):
@@ -93,10 +114,7 @@ def generate_plan(req, out_dir="outputs", model_path=None, n=300):
     """req: your requirements dict. Returns image path, plan path and the requirement report."""
     model_path = model_path or os.getenv("FLOORPLAN_MODEL", DEFAULT_MODEL_PATH)
     wanted, notes = read_request(req)
-    W, H = req["plot_width_ft"] * FT, req["plot_length_ft"] * FT
-    s = 255 / max(W, H); w, h = round(W * s), round(H * s)
-    door = {"south": (0.3*w, h), "north": (0.3*w, 0), "east": (w, 0.5*h), "west": (0, 0.5*h)}.get(req.get("entrance_facing"), (0.3*w, h))
-    e = {"id": 0, "door": tuple(map(round, door)), "outline": [(0, 0), (w, 0), (w, h), (0, h)], "rooms": []}
+    e, s = build_plot_environment(req)
     m, dev = load_model(model_path)
     types = [r["type"] for r in wanted]; links = links_of(req, wanted)
     groups = [[i for i, t in enumerate(types) if t == k] for k in sorted(set(types))]
