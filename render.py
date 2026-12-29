@@ -2,6 +2,7 @@
 python render.py design_1.json        ->  design_1_arch.png   (geometry is never changed)
 """
 import json, math, sys, matplotlib
+from io import BytesIO
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Arc, PathPatch
@@ -39,8 +40,9 @@ def fill(ax, g, **kw):
             xy = list(ring.coords); v += xy; c += [1] + [2] * (len(xy) - 2) + [79]
         ax.add_patch(PathPatch(Path(v, c), **kw))
 
-def main(path):
-    d = clean(json.load(open(path))); s = d["scale"]
+def render_plan(plan):
+    """Render a plan to PNG bytes without writing files."""
+    d = clean(plan); s = d["scale"]
     for w in warnings(d): print("warning:", w)
     m = lambda pts: [(x / s, y / s) for x, y in pts]
     outline = Polygon(m(d["outline"]))
@@ -54,35 +56,62 @@ def main(path):
         if not leaf: return
         w = a.distance(b); ux, uy = (b.x - a.x) / w, (b.y - a.y) / w
         nx, ny = -uy, ux
-        if not inside.buffer(0.05).contains(Point((a.x + b.x) / 2 + nx * 0.4, (a.y + b.y) / 2 + ny * 0.4)): nx, ny = -nx, -ny
+        mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
+        positive = Point(mx + nx * 0.4, my + ny * 0.4)
+        negative = Point(mx - nx * 0.4, my - ny * 0.4)
+        if (
+            not inside.buffer(0.05).contains(positive)
+            and (
+                inside.buffer(0.05).contains(negative)
+                or inside.distance(positive) > inside.distance(negative)
+            )
+        ):
+            nx, ny = -nx, -ny
         doors.append((a, b, nx, ny, w))
         swings.append(Polygon([(a.x, a.y), (b.x, b.y), (b.x + nx * w, b.y + ny * w), (a.x + nx * w, a.y + ny * w)]))
 
-    # interior doors: connect each room to the living room, else to a bedroom
+    # Use AI-selected room connections when available; otherwise infer them.
     living = [p for n, p in rooms if n == "living"]
-    used_ensuite = set()
-    for i, (name, p) in enumerate(rooms):
-        if name == "living": continue
-        # which rooms may open into which: kitchen and bedrooms only from the living room
-        choices = [(None, q) for q in living]
-        beds = [(j, q) for j, (n, q) in enumerate(rooms) if n == "bedroom"]
-        if name == "bathroom":
-            last = i == max(k for k, (n, _) in enumerate(rooms) if n == "bathroom")
-            free = [(j, q) for j, q in beds if j not in used_ensuite]
-            ensuite = [(j, q) for j, q in free if (straight(p.exterior, q.buffer(0.3)) or LineString()).length >= 1]
-            common_exists = sum(n == "bathroom" for n, _ in rooms) > 1
-            choices = ensuite + choices if last and common_exists else choices + ensuite
-        elif name == "balcony":
-            choices += beds
-        for j, q in choices:
+    if "connections" in d:
+        connected_rooms = set()
+        for connection in d["connections"]:
+            a, b = connection["room_a"], connection["room_b"]
+            name, p = rooms[a]
+            _, q = rooms[b]
             seg = straight(p.exterior, q.buffer(0.3))
-            if seg is not None and seg.length >= 1.0:
-                if name == "kitchen": add_door(*part(seg, min(1.5, seg.length - 0.3), 0.5), p, leaf=False)
-                else: add_door(*part(seg, 0.8 if name == "bathroom" else 0.9, 0.12), p)
-                if j is not None: used_ensuite.add(j)
-                break
-        else:
-            missing.append(f"{i + 1}. {name}")
+            if seg is None or seg.length < 0.8:
+                missing.append(f"{a + 1}-{b + 1}. {name} connection")
+                continue
+            kind = connection["kind"]
+            width = min(1.5 if kind == "open" else 0.9, seg.length - 0.2)
+            inside = rooms[connection.get("swing_into", a)][1]
+            add_door(*part(seg, width, 0.5), inside, leaf=kind == "door")
+            connected_rooms.update((a, b))
+        for i, (name, _) in enumerate(rooms):
+            if name != "living" and i not in connected_rooms:
+                missing.append(f"{i + 1}. {name}")
+    else:
+        used_ensuite = set()
+        for i, (name, p) in enumerate(rooms):
+            if name == "living": continue
+            choices = [(None, q) for q in living]
+            beds = [(j, q) for j, (n, q) in enumerate(rooms) if n == "bedroom"]
+            if name == "bathroom":
+                last = i == max(k for k, (n, _) in enumerate(rooms) if n == "bathroom")
+                free = [(j, q) for j, q in beds if j not in used_ensuite]
+                ensuite = [(j, q) for j, q in free if (straight(p.exterior, q.buffer(0.3)) or LineString()).length >= 1]
+                common_exists = sum(n == "bathroom" for n, _ in rooms) > 1
+                choices = ensuite + choices if last and common_exists else choices + ensuite
+            elif name == "balcony":
+                choices += beds
+            for j, q in choices:
+                seg = straight(p.exterior, q.buffer(0.3))
+                if seg is not None and seg.length >= 1.0:
+                    add_door(*part(seg, 0.8 if name == "bathroom" else 0.9, 0.12), p)
+                    if j is not None: used_ensuite.add(j)
+                    break
+            else:
+                missing.append(f"{i + 1}. {name}")
 
     # front door and windows on the outer wall
     door = Point(*m([d["door"]])[0])
@@ -132,8 +161,18 @@ def main(path):
         ax.text(c.x, c.y, f"{i}. {name.title()}\n{p.area:.1f} m²", ha="center", va="center", fontsize=9,
                 bbox=dict(fc="white", ec="none", alpha=0.85))
     ax.autoscale_view(); ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
+    image = BytesIO()
+    fig.savefig(image, format="png", dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    return image.getvalue(), missing
+
+
+def main(path):
+    d = json.load(open(path))
+    image, missing = render_plan(d)
     out = path.rsplit(".", 1)[0] + "_arch.png"
-    fig.savefig(out, dpi=200, bbox_inches="tight"); plt.close(fig)
+    with open(out, "wb") as output:
+        output.write(image)
     print("saved", out)
     if missing: print("no door possible (fix the layout):", ", ".join(missing))
 

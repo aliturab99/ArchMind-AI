@@ -98,6 +98,10 @@ def another_layout():
     except Exception as error:
         st.error(f"Generation failed: {error}")
 
+def provider_api_key(provider):
+    names = ("OPENAI_API_KEY",) if provider == "openai" else ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+    return next((os.getenv(name) for name in names if os.getenv(name)), None)
+
 
 # ---------- look: an architect's drawing sheet ----------
 st.html("""<style>
@@ -119,7 +123,7 @@ header[data-testid="stHeader"] {background:transparent}
 </style>""")
 
 def rooms_table(plan):
-    d = json.loads(Path(plan["plan"]).read_text())
+    d = plan.get("plan_data") or json.loads(Path(plan["plan"]).read_text())
     s, names = d["scale"], ["living", "kitchen", "bedroom", "bathroom", "balcony", "storage", "stair", "garden", "parking", "pool"]
     rows = []
     for i, (t, r) in enumerate(d["rooms"]):
@@ -166,14 +170,37 @@ with plan_col:
     else:
         if plan.get("problems"):
             st.warning("Draft only, needs review: " + "; ".join(plan["problems"]))
+        if plan.get("ai_refined"):
+            st.info(f"AI-refined with {plan['ai_refined'].title()}. Review the layout before construction.")
         rows = rooms_table(plan)
         for col, (label, value) in zip(st.columns(3), [("Rooms", len(rows)),
                 ("Room area", f"{sum(r['Area (sq ft)'] for r in rows):,} sq ft"),
                 ("Requirements met", f"{len(plan['met'])} of {len(plan['met']) + len(plan['not_met'])}")]):
             col.metric(label, value, border=True)
+        from ai_refine import refine_plan
+        preferred_provider = "openai" if provider_api_key("openai") else "gemini"
+        provider = st.selectbox(
+            "AI refinement provider",
+            ("openai", "gemini"),
+            index=("openai", "gemini").index(preferred_provider),
+            format_func=lambda value: "OpenAI" if value == "openai" else "Gemini",
+        )
+        api_key = provider_api_key(provider)
+        if st.button("Improve layout with AI", type="primary", disabled=not api_key):
+            try:
+                with st.spinner(f"Sending the plan image and data to {provider.title()}..."):
+                    requirements = agent.get_state(config).values["requirements"]
+                    ss.plan = refine_plan(plan, requirements, provider, api_key)
+            except Exception as error:
+                st.error(f"AI refinement failed: {error}")
+            else:
+                st.rerun()
+        if not api_key:
+            key_name = "OPENAI_API_KEY" if provider == "openai" else "GEMINI_API_KEY or GOOGLE_API_KEY"
+            st.caption(f"Set {key_name} in your environment or .env file to enable AI refinement.")
         drawing, table, checks = st.tabs(["Drawing", "Rooms", "Requirements"])
         with drawing:
-            st.image(plan["image"], width="stretch")
+            st.image(plan.get("image_data", plan["image"]), width="stretch")
         with table:
             st.dataframe(rows, width="stretch", hide_index=True)
         with checks:
@@ -185,5 +212,8 @@ with plan_col:
             with st.spinner("Generating another layout"):
                 another_layout()
             st.rerun()
-        b.download_button("Download drawing", Path(plan["image"]).read_bytes(), "floor_plan.png", "image/png", width="stretch")
-        c.download_button("Download plan data", Path(plan["plan"]).read_bytes(), "floor_plan.json", "application/json", width="stretch")
+        if plan.get("ai_refined"):
+            st.caption("AI-refined changes are only shown in this session; no refined files are saved.")
+        else:
+            b.download_button("Download drawing", Path(plan["image"]).read_bytes(), "floor_plan.png", "image/png", width="stretch")
+            c.download_button("Download plan data", Path(plan["plan"]).read_bytes(), "floor_plan.json", "application/json", width="stretch")

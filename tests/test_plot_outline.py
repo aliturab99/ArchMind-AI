@@ -10,6 +10,7 @@ from pipeline import check
 from postprocess import (
     build_plot_environment,
     parse_ordered_plot_side_lengths,
+    parse_rectangular_plot_dimensions,
     parse_trapezoid_dimensions,
     plot_outline_points,
     reconcile_plot_area,
@@ -25,6 +26,32 @@ from schemas.requirementsSchema import (
 
 
 class PlotOutlineTests(unittest.TestCase):
+    def test_parse_rectangular_dimensions_from_common_user_formats(self):
+        self.assertEqual(
+            parse_rectangular_plot_dimensions("30 x 40 ft, facing south"),
+            (30, 40),
+        )
+        self.assertEqual(
+            parse_rectangular_plot_dimensions("Plot is 12 meters by 15 meters."),
+            (12 * 3.280839895, 15 * 3.280839895),
+        )
+        self.assertEqual(
+            parse_rectangular_plot_dimensions(
+                "Plot width: 30 ft, length: 40 ft."
+            ),
+            (30, 40),
+        )
+        self.assertEqual(
+            parse_rectangular_plot_dimensions("30 feet wide by 40 feet deep"),
+            (30, 40),
+        )
+        self.assertIsNone(
+            parse_rectangular_plot_dimensions("Bedroom dimensions: 12 x 14 ft.")
+        )
+        self.assertIsNone(
+            parse_rectangular_plot_dimensions("Bedroom width: 12 ft, length: 14 ft.")
+        )
+
     def test_parse_labeled_ordered_side_dimensions(self):
         self.assertEqual(
             parse_ordered_plot_side_lengths(
@@ -139,6 +166,58 @@ class PlotOutlineTests(unittest.TestCase):
         summary = _summary_text(FloorPlanRequirements.model_validate(requirements))
         self.assertIn("front width 40 ft, rear width 30 ft", summary)
         self.assertIn("left 45, right 50", summary)
+
+    def test_chat_recovers_rectangular_dimensions_when_extractor_misses_them(self):
+        extracted = FloorPlanRequirements(
+            rooms=[RoomRequirement(room_type=RoomType.BEDROOM, count=2)],
+            entrance_facing=Direction.SOUTH,
+            architectural_style="contemporary",
+            budget_tier="standard",
+            missing_critical_info=["plot_dimensions", "plot_area_sqft"],
+        )
+        state = {
+            "messages": [
+                HumanMessage(content="Design a home with two bedrooms."),
+                HumanMessage(content="30 x 40 ft, facing south."),
+            ],
+            "requirements": None,
+            "summary_shown": False,
+        }
+
+        with patch("agent.extractor") as mock_extractor:
+            mock_extractor.invoke.return_value = extracted
+            result = extract_or_refine(state)
+
+        requirements = FloorPlanRequirements.model_validate(result["requirements"])
+        self.assertEqual(requirements.plot_shape, "rectangle")
+        self.assertEqual((requirements.plot_width_ft, requirements.plot_length_ft), (30, 40))
+        self.assertEqual(requirements.plot_area_sqft, 1200)
+        self.assertNotIn("plot_dimensions", requirements.missing_critical_info)
+
+    def test_chat_does_not_assume_rectangle_for_irregular_plot_dimensions(self):
+        extracted = FloorPlanRequirements(
+            plot_shape="irregular",
+            rooms=[RoomRequirement(room_type=RoomType.BEDROOM, count=2)],
+            entrance_facing=Direction.SOUTH,
+            architectural_style="contemporary",
+            budget_tier="standard",
+            missing_critical_info=["plot_dimensions"],
+        )
+        state = {
+            "messages": [
+                HumanMessage(content="Design on an irregular plot."),
+                HumanMessage(content="30 x 40 ft."),
+            ],
+            "requirements": None,
+            "summary_shown": False,
+        }
+
+        with patch("agent.extractor") as mock_extractor:
+            mock_extractor.invoke.return_value = extracted
+            result = extract_or_refine(state)
+
+        self.assertEqual(result["requirements"]["plot_shape"], "irregular")
+        self.assertIn("plot_dimensions", result["requirements"]["missing_critical_info"])
 
     def test_chat_recovery_uses_l_shape_history_and_side_dimensions(self):
         extracted = FloorPlanRequirements(

@@ -487,7 +487,7 @@ def reconcile_plot_area(requirements: FloorPlanRequirements) -> FloorPlanRequire
         requirements.plot_area_sqft = requirements.plot_width_ft * requirements.plot_length_ft
         requirements.missing_critical_info = [
             field for field in normalize_missing_fields(requirements.missing_critical_info)
-            if field != "plot_area_sqft"
+            if field not in {"plot_area_sqft", "plot_dimensions"}
         ]
     return requirements
 
@@ -554,6 +554,70 @@ def parse_trapezoid_dimensions(text: str) -> dict[str, float] | None:
                 factor = LENGTH_UNIT_FACTORS_TO_FEET[match.group(2).lower()]
                 dimensions[key] = float(match.group(1)) * factor
     return dimensions if len(dimensions) == len(labels) else None
+
+
+def parse_rectangular_plot_dimensions(text: str) -> tuple[float, float] | None:
+    """Parse a common width-by-depth plot measurement and normalize it to feet."""
+    unit = rf"(?:{LENGTH_UNIT_PATTERN})"
+    pattern = re.compile(
+        rf"(?<![\d.])(\d+(?:\.\d+)?)\s*({unit})?\s*"
+        rf"(?:wide|long|deep)?\s*"
+        rf"(?:x|×|\*|by)\s*"
+        rf"(\d+(?:\.\d+)?)\s*({unit})?\s*(?:wide|long|deep)?\b",
+        re.IGNORECASE,
+    )
+    room_terms = re.compile(
+        r"\b(?:rooms?|bedrooms?|bathrooms?|kitchens?|living|dining|laundry|garage)\b",
+        re.IGNORECASE,
+    )
+    plot_terms = re.compile(r"\b(?:plot|lot|land|site)\b", re.IGNORECASE)
+
+    for match in pattern.finditer(text):
+        first_value, first_unit, second_value, second_unit = match.groups()
+        if not first_unit and not second_unit:
+            continue
+
+        # A leading pair such as "30 x 40 ft" is a common plot-size reply.
+        # Skip measurements introduced as room sizes unless the pair itself is
+        # explicitly identified as the plot dimensions.
+        segment_start = max(
+            text.rfind(separator, 0, match.start()) for separator in (",", ";", "\n")
+        ) + 1
+        context = text[segment_start:match.start()]
+        if room_terms.search(context) and not plot_terms.search(context):
+            continue
+        if not plot_terms.search(context) and match.start() > segment_start:
+            continue
+
+        first_unit = first_unit or second_unit
+        second_unit = second_unit or first_unit
+        width = float(first_value) * LENGTH_UNIT_FACTORS_TO_FEET[first_unit.lower()]
+        depth = float(second_value) * LENGTH_UNIT_FACTORS_TO_FEET[second_unit.lower()]
+        return width, depth
+
+    plot_label_only = room_terms.search(text) is not None
+    label_prefix = r"plot\s+" if plot_label_only else r"(?:plot\s+)?"
+    width_pattern = re.compile(
+        rf"\b{label_prefix}(?:width|frontage)\s*(?:is|:|=)?\s*"
+        rf"(\d+(?:\.\d+)?)\s*({unit})\b",
+        re.IGNORECASE,
+    )
+    depth_pattern = re.compile(
+        rf"\b{label_prefix}(?:depth|length)\s*(?:is|:|=)?\s*"
+        rf"(\d+(?:\.\d+)?)\s*({unit})\b",
+        re.IGNORECASE,
+    )
+    width_match = width_pattern.search(text)
+    depth_match = depth_pattern.search(text)
+    if width_match and depth_match:
+        width = float(width_match.group(1)) * LENGTH_UNIT_FACTORS_TO_FEET[
+            width_match.group(2).lower()
+        ]
+        depth = float(depth_match.group(1)) * LENGTH_UNIT_FACTORS_TO_FEET[
+            depth_match.group(2).lower()
+        ]
+        return width, depth
+    return None
 
 
 def _trapezoid_outline(dimensions: dict[str, Any]) -> list[tuple[float, float]]:

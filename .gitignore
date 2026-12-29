@@ -11,5 +11,5 @@ ResPlan
 outputs
 floor-plan-dataset
 floor-plan-segmentation-clean
-
+*.pt
 floorplan

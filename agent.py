@@ -22,6 +22,7 @@ from postprocess import (
     is_valid_plot_outline,
     normalize_missing_fields,
     parse_ordered_plot_side_lengths,
+    parse_rectangular_plot_dimensions,
     parse_trapezoid_dimensions,
     plot_outline_points,
     reconcile_plot_area,
@@ -246,6 +247,26 @@ def extract_or_refine(state: ArchMindState) -> dict:
                     updated_req.plot_outline_ft = None
                     geometry_recovered_from_text = True
                     break
+
+    can_recover_rectangle = mentioned_shape == "rectangle" or (
+        mentioned_shape is None
+        and updated_req.plot_shape in (None, "rectangle")
+    )
+    if can_recover_rectangle and not any(
+        re.search(r"\b(?:irregular|non[- ]?rectangular)\b", message, re.IGNORECASE)
+        for message in user_messages
+    ):
+        for message in reversed(user_messages):
+            dimensions = parse_rectangular_plot_dimensions(message)
+            if dimensions:
+                updated_req.plot_shape = "rectangle"
+                updated_req.plot_width_ft, updated_req.plot_length_ft = dimensions
+                updated_req.plot_outline_ft = None
+                updated_req.plot_side_lengths_ft = None
+                updated_req.plot_edge_directions = None
+                updated_req.plot_trapezoid_ft = None
+                geometry_recovered_from_text = True
+                break
 
     # Deterministic checks so critical fields are never skipped
     reconcile_plot_area(updated_req)

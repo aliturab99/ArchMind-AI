@@ -8,6 +8,23 @@ you change room types, remove rooms, or use the model to redraw/add rooms. AI
 redraw and add actions require a trained model at `floorplan/best.pt`; set
 `FLOORPLAN_MODEL` if it is stored elsewhere.
 
+### AI plan refinement
+
+After generating a plan, choose **OpenAI** or **Gemini** and click
+**Improve layout with AI**. The selected provider receives the plan PNG and
+JSON, returns revised room geometry and room-to-room door/opening connections,
+and the app validates and renders the result in memory. The refined result is
+shown only for the current session; no refined files are saved, and the original
+draft remains unchanged. AI refinement is optional and requires an API key in
+the environment or `.env` file:
+
+| Provider | API key | Model override |
+|---|---|---|
+| OpenAI | `OPENAI_API_KEY` | `OPENAI_FLOORPLAN_MODEL` (default `gpt-4.1`) |
+| Gemini | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `GEMINI_FLOORPLAN_MODEL` (default `gemini-2.5-pro`) |
+
+Review AI-refined plans before construction.
+
 Describe plots in any unit or format. Irregular boundaries are converted to
 ordered corner coordinates in feet, preserved as the generation model's plot
 outline, and checked so generated rooms remain within the boundary.
