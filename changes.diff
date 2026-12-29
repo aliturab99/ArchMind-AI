@@ -1,0 +1,328 @@
+diff --git a/agent.py b/agent.py
+index bb7e8ff..ed14f31 100644
+--- a/agent.py
++++ b/agent.py
+@@ -22,6 +22,7 @@ from postprocess import (
+     is_valid_plot_outline,
+     normalize_missing_fields,
+     parse_ordered_plot_side_lengths,
++    parse_rectangular_plot_dimensions,
+     parse_trapezoid_dimensions,
+     plot_outline_points,
+     reconcile_plot_area,
+@@ -247,6 +248,26 @@ def extract_or_refine(state: ArchMindState) -> dict:
+                     geometry_recovered_from_text = True
+                     break
+ 
++    can_recover_rectangle = mentioned_shape == "rectangle" or (
++        mentioned_shape is None
++        and updated_req.plot_shape in (None, "rectangle")
++    )
++    if can_recover_rectangle and not any(
++        re.search(r"\b(?:irregular|non[- ]?rectangular)\b", message, re.IGNORECASE)
++        for message in user_messages
++    ):
++        for message in reversed(user_messages):
++            dimensions = parse_rectangular_plot_dimensions(message)
++            if dimensions:
++                updated_req.plot_shape = "rectangle"
++                updated_req.plot_width_ft, updated_req.plot_length_ft = dimensions
++                updated_req.plot_outline_ft = None
++                updated_req.plot_side_lengths_ft = None
++                updated_req.plot_edge_directions = None
++                updated_req.plot_trapezoid_ft = None
++                geometry_recovered_from_text = True
++                break
++
+     # Deterministic checks so critical fields are never skipped
+     reconcile_plot_area(updated_req)
+     missing = normalize_missing_fields(updated_req.missing_critical_info)
+diff --git a/app.py b/app.py
+index aa8ff60..fdc66b2 100644
+--- a/app.py
++++ b/app.py
+@@ -98,6 +98,10 @@ def another_layout():
+     except Exception as error:
+         st.error(f"Generation failed: {error}")
+ 
++def provider_api_key(provider):
++    names = ("OPENAI_API_KEY",) if provider == "openai" else ("GEMINI_API_KEY", "GOOGLE_API_KEY")
++    return next((os.getenv(name) for name in names if os.getenv(name)), None)
++
+ 
+ # ---------- look: an architect's drawing sheet ----------
+ st.html("""<style>
+@@ -119,7 +123,7 @@ header[data-testid="stHeader"] {background:transparent}
+ </style>""")
+ 
+ def rooms_table(plan):
+-    d = json.loads(Path(plan["plan"]).read_text())
++    d = plan.get("plan_data") or json.loads(Path(plan["plan"]).read_text())
+     s, names = d["scale"], ["living", "kitchen", "bedroom", "bathroom", "balcony", "storage", "stair", "garden", "parking", "pool"]
+     rows = []
+     for i, (t, r) in enumerate(d["rooms"]):
+@@ -166,14 +170,37 @@ with plan_col:
+     else:
+         if plan.get("problems"):
+             st.warning("Draft only, needs review: " + "; ".join(plan["problems"]))
++        if plan.get("ai_refined"):
++            st.info(f"AI-refined with {plan['ai_refined'].title()}. Review the layout before construction.")
+         rows = rooms_table(plan)
+         for col, (label, value) in zip(st.columns(3), [("Rooms", len(rows)),
+                 ("Room area", f"{sum(r['Area (sq ft)'] for r in rows):,} sq ft"),
+                 ("Requirements met", f"{len(plan['met'])} of {len(plan['met']) + len(plan['not_met'])}")]):
+             col.metric(label, value, border=True)
++        from ai_refine import refine_plan
++        preferred_provider = "openai" if provider_api_key("openai") else "gemini"
++        provider = st.selectbox(
++            "AI refinement provider",
++            ("openai", "gemini"),
++            index=("openai", "gemini").index(preferred_provider),
++            format_func=lambda value: "OpenAI" if value == "openai" else "Gemini",
++        )
++        api_key = provider_api_key(provider)
++        if st.button("Improve layout with AI", type="primary", disabled=not api_key):
++            try:
++                with st.spinner(f"Sending the plan image and data to {provider.title()}..."):
++                    requirements = agent.get_state(config).values["requirements"]
++                    ss.plan = refine_plan(plan, requirements, provider, api_key)
++            except Exception as error:
++                st.error(f"AI refinement failed: {error}")
++            else:
++                st.rerun()
++        if not api_key:
++            key_name = "OPENAI_API_KEY" if provider == "openai" else "GEMINI_API_KEY or GOOGLE_API_KEY"
++            st.caption(f"Set {key_name} in your environment or .env file to enable AI refinement.")
+         drawing, table, checks = st.tabs(["Drawing", "Rooms", "Requirements"])
+         with drawing:
+-            st.image(plan["image"], width="stretch")
++            st.image(plan.get("image_data", plan["image"]), width="stretch")
+         with table:
+             st.dataframe(rows, width="stretch", hide_index=True)
+         with checks:
+@@ -185,5 +212,8 @@ with plan_col:
+             with st.spinner("Generating another layout"):
+                 another_layout()
+             st.rerun()
+-        b.download_button("Download drawing", Path(plan["image"]).read_bytes(), "floor_plan.png", "image/png", width="stretch")
+-        c.download_button("Download plan data", Path(plan["plan"]).read_bytes(), "floor_plan.json", "application/json", width="stretch")
++        if plan.get("ai_refined"):
++            st.caption("AI-refined changes are only shown in this session; no refined files are saved.")
++        else:
++            b.download_button("Download drawing", Path(plan["image"]).read_bytes(), "floor_plan.png", "image/png", width="stretch")
++            c.download_button("Download plan data", Path(plan["plan"]).read_bytes(), "floor_plan.json", "application/json", width="stretch")
+diff --git a/postprocess.py b/postprocess.py
+index 009a895..c285716 100644
+--- a/postprocess.py
++++ b/postprocess.py
+@@ -487,7 +487,7 @@ def reconcile_plot_area(requirements: FloorPlanRequirements) -> FloorPlanRequire
+         requirements.plot_area_sqft = requirements.plot_width_ft * requirements.plot_length_ft
+         requirements.missing_critical_info = [
+             field for field in normalize_missing_fields(requirements.missing_critical_info)
+-            if field != "plot_area_sqft"
++            if field not in {"plot_area_sqft", "plot_dimensions"}
+         ]
+     return requirements
+ 
+@@ -556,6 +556,70 @@ def parse_trapezoid_dimensions(text: str) -> dict[str, float] | None:
+     return dimensions if len(dimensions) == len(labels) else None
+ 
+ 
++def parse_rectangular_plot_dimensions(text: str) -> tuple[float, float] | None:
++    """Parse a common width-by-depth plot measurement and normalize it to feet."""
++    unit = rf"(?:{LENGTH_UNIT_PATTERN})"
++    pattern = re.compile(
++        rf"(?<![\d.])(\d+(?:\.\d+)?)\s*({unit})?\s*"
++        rf"(?:wide|long|deep)?\s*"
++        rf"(?:x|×|\*|by)\s*"
++        rf"(\d+(?:\.\d+)?)\s*({unit})?\s*(?:wide|long|deep)?\b",
++        re.IGNORECASE,
++    )
++    room_terms = re.compile(
++        r"\b(?:rooms?|bedrooms?|bathrooms?|kitchens?|living|dining|laundry|garage)\b",
++        re.IGNORECASE,
++    )
++    plot_terms = re.compile(r"\b(?:plot|lot|land|site)\b", re.IGNORECASE)
++
++    for match in pattern.finditer(text):
++        first_value, first_unit, second_value, second_unit = match.groups()
++        if not first_unit and not second_unit:
++            continue
++
++        # A leading pair such as "30 x 40 ft" is a common plot-size reply.
++        # Skip measurements introduced as room sizes unless the pair itself is
++        # explicitly identified as the plot dimensions.
++        segment_start = max(
++            text.rfind(separator, 0, match.start()) for separator in (",", ";", "\n")
++        ) + 1
++        context = text[segment_start:match.start()]
++        if room_terms.search(context) and not plot_terms.search(context):
++            continue
++        if not plot_terms.search(context) and match.start() > segment_start:
++            continue
++
++        first_unit = first_unit or second_unit
++        second_unit = second_unit or first_unit
++        width = float(first_value) * LENGTH_UNIT_FACTORS_TO_FEET[first_unit.lower()]
++        depth = float(second_value) * LENGTH_UNIT_FACTORS_TO_FEET[second_unit.lower()]
++        return width, depth
++
++    plot_label_only = room_terms.search(text) is not None
++    label_prefix = r"plot\s+" if plot_label_only else r"(?:plot\s+)?"
++    width_pattern = re.compile(
++        rf"\b{label_prefix}(?:width|frontage)\s*(?:is|:|=)?\s*"
++        rf"(\d+(?:\.\d+)?)\s*({unit})\b",
++        re.IGNORECASE,
++    )
++    depth_pattern = re.compile(
++        rf"\b{label_prefix}(?:depth|length)\s*(?:is|:|=)?\s*"
++        rf"(\d+(?:\.\d+)?)\s*({unit})\b",
++        re.IGNORECASE,
++    )
++    width_match = width_pattern.search(text)
++    depth_match = depth_pattern.search(text)
++    if width_match and depth_match:
++        width = float(width_match.group(1)) * LENGTH_UNIT_FACTORS_TO_FEET[
++            width_match.group(2).lower()
++        ]
++        depth = float(depth_match.group(1)) * LENGTH_UNIT_FACTORS_TO_FEET[
++            depth_match.group(2).lower()
++        ]
++        return width, depth
++    return None
++
++
+ def _trapezoid_outline(dimensions: dict[str, Any]) -> list[tuple[float, float]]:
+     """Derive ordered corners from parallel front/rear widths and the two side lengths."""
+     front = dimensions["front_width_ft"]
+diff --git a/render.py b/render.py
+index e6ae4c6..fa2068b 100644
+--- a/render.py
++++ b/render.py
+@@ -2,6 +2,7 @@
+ python render.py design_1.json        ->  design_1_arch.png   (geometry is never changed)
+ """
+ import json, math, sys, matplotlib
++from io import BytesIO
+ matplotlib.use("Agg")
+ import matplotlib.pyplot as plt
+ from matplotlib.patches import Arc, PathPatch
+@@ -39,8 +40,9 @@ def fill(ax, g, **kw):
+             xy = list(ring.coords); v += xy; c += [1] + [2] * (len(xy) - 2) + [79]
+         ax.add_patch(PathPatch(Path(v, c), **kw))
+ 
+-def main(path):
+-    d = clean(json.load(open(path))); s = d["scale"]
++def render_plan(plan):
++    """Render a plan to PNG bytes without writing files."""
++    d = clean(plan); s = d["scale"]
+     for w in warnings(d): print("warning:", w)
+     m = lambda pts: [(x / s, y / s) for x, y in pts]
+     outline = Polygon(m(d["outline"]))
+@@ -54,35 +56,62 @@ def main(path):
+         if not leaf: return
+         w = a.distance(b); ux, uy = (b.x - a.x) / w, (b.y - a.y) / w
+         nx, ny = -uy, ux
+-        if not inside.buffer(0.05).contains(Point((a.x + b.x) / 2 + nx * 0.4, (a.y + b.y) / 2 + ny * 0.4)): nx, ny = -nx, -ny
++        mx, my = (a.x + b.x) / 2, (a.y + b.y) / 2
++        positive = Point(mx + nx * 0.4, my + ny * 0.4)
++        negative = Point(mx - nx * 0.4, my - ny * 0.4)
++        if (
++            not inside.buffer(0.05).contains(positive)
++            and (
++                inside.buffer(0.05).contains(negative)
++                or inside.distance(positive) > inside.distance(negative)
++            )
++        ):
++            nx, ny = -nx, -ny
+         doors.append((a, b, nx, ny, w))
+         swings.append(Polygon([(a.x, a.y), (b.x, b.y), (b.x + nx * w, b.y + ny * w), (a.x + nx * w, a.y + ny * w)]))
+ 
+-    # interior doors: connect each room to the living room, else to a bedroom
++    # Use AI-selected room connections when available; otherwise infer them.
+     living = [p for n, p in rooms if n == "living"]
+-    used_ensuite = set()
+-    for i, (name, p) in enumerate(rooms):
+-        if name == "living": continue
+-        # which rooms may open into which: kitchen and bedrooms only from the living room
+-        choices = [(None, q) for q in living]
+-        beds = [(j, q) for j, (n, q) in enumerate(rooms) if n == "bedroom"]
+-        if name == "bathroom":
+-            last = i == max(k for k, (n, _) in enumerate(rooms) if n == "bathroom")
+-            free = [(j, q) for j, q in beds if j not in used_ensuite]
+-            ensuite = [(j, q) for j, q in free if (straight(p.exterior, q.buffer(0.3)) or LineString()).length >= 1]
+-            common_exists = sum(n == "bathroom" for n, _ in rooms) > 1
+-            choices = ensuite + choices if last and common_exists else choices + ensuite
+-        elif name == "balcony":
+-            choices += beds
+-        for j, q in choices:
++    if "connections" in d:
++        connected_rooms = set()
++        for connection in d["connections"]:
++            a, b = connection["room_a"], connection["room_b"]
++            name, p = rooms[a]
++            _, q = rooms[b]
+             seg = straight(p.exterior, q.buffer(0.3))
+-            if seg is not None and seg.length >= 1.0:
+-                if name == "kitchen": add_door(*part(seg, min(1.5, seg.length - 0.3), 0.5), p, leaf=False)
+-                else: add_door(*part(seg, 0.8 if name == "bathroom" else 0.9, 0.12), p)
+-                if j is not None: used_ensuite.add(j)
+-                break
+-        else:
+-            missing.append(f"{i + 1}. {name}")
++            if seg is None or seg.length < 0.8:
++                missing.append(f"{a + 1}-{b + 1}. {name} connection")
++                continue
++            kind = connection["kind"]
++            width = min(1.5 if kind == "open" else 0.9, seg.length - 0.2)
++            inside = rooms[connection.get("swing_into", a)][1]
++            add_door(*part(seg, width, 0.5), inside, leaf=kind == "door")
++            connected_rooms.update((a, b))
++        for i, (name, _) in enumerate(rooms):
++            if name != "living" and i not in connected_rooms:
++                missing.append(f"{i + 1}. {name}")
++    else:
++        used_ensuite = set()
++        for i, (name, p) in enumerate(rooms):
++            if name == "living": continue
++            choices = [(None, q) for q in living]
++            beds = [(j, q) for j, (n, q) in enumerate(rooms) if n == "bedroom"]
++            if name == "bathroom":
++                last = i == max(k for k, (n, _) in enumerate(rooms) if n == "bathroom")
++                free = [(j, q) for j, q in beds if j not in used_ensuite]
++                ensuite = [(j, q) for j, q in free if (straight(p.exterior, q.buffer(0.3)) or LineString()).length >= 1]
++                common_exists = sum(n == "bathroom" for n, _ in rooms) > 1
++                choices = ensuite + choices if last and common_exists else choices + ensuite
++            elif name == "balcony":
++                choices += beds
++            for j, q in choices:
++                seg = straight(p.exterior, q.buffer(0.3))
++                if seg is not None and seg.length >= 1.0:
++                    add_door(*part(seg, 0.8 if name == "bathroom" else 0.9, 0.12), p)
++                    if j is not None: used_ensuite.add(j)
++                    break
++            else:
++                missing.append(f"{i + 1}. {name}")
+ 
+     # front door and windows on the outer wall
+     door = Point(*m([d["door"]])[0])
+@@ -132,8 +161,18 @@ def main(path):
+         ax.text(c.x, c.y, f"{i}. {name.title()}\n{p.area:.1f} m²", ha="center", va="center", fontsize=9,
+                 bbox=dict(fc="white", ec="none", alpha=0.85))
+     ax.autoscale_view(); ax.set_aspect("equal"); ax.invert_yaxis(); ax.axis("off")
++    image = BytesIO()
++    fig.savefig(image, format="png", dpi=200, bbox_inches="tight")
++    plt.close(fig)
++    return image.getvalue(), missing
++
++
++def main(path):
++    d = json.load(open(path))
++    image, missing = render_plan(d)
+     out = path.rsplit(".", 1)[0] + "_arch.png"
+-    fig.savefig(out, dpi=200, bbox_inches="tight"); plt.close(fig)
++    with open(out, "wb") as output:
++        output.write(image)
+     print("saved", out)
+     if missing: print("no door possible (fix the layout):", ", ".join(missing))
+ 
