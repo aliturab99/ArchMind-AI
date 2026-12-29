@@ -208,10 +208,10 @@ with plan_col:
                 if plan.get(key):
                     st.markdown(f"**{title}**\n\n" + "\n".join(f"- {icon} {item}" for item in plan[key]))
         a, b, c = st.columns(3)
-        if a.button("Try another layout", width="stretch"):
-            with st.spinner("Generating another layout"):
-                another_layout()
-            st.rerun()
+        # if a.button("Try another layout", width="stretch"):
+        #     with st.spinner("Generating another layout"):
+        #         another_layout()
+        #     st.rerun()
         if plan.get("ai_refined"):
             st.caption("AI-refined changes are only shown in this session; no refined files are saved.")
         else:
